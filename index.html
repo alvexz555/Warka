@@ -51,7 +51,7 @@
 <section class="page" id="automations"><div class="page-head"><div><div class="eyebrow">ORQUESTRAÇÃO</div><h1>Automações</h1><p>O n8n coordena os fluxos entre os serviços conectados.</p></div><button class="secondary" onclick="navigate('integrations')">Configurar n8n</button></div><div class="panel"><div class="panel-head"><h3>Fluxos de trabalho</h3><span class="tag warn">n8n não conectado</span></div><div class="empty-note">Configure a URL do n8n para visualizar e acompanhar os fluxos.</div></div></section>
 <section class="page" id="analytics"><div class="page-head"><div><div class="eyebrow">DESEMPENHO</div><h1>Analytics</h1><p>Indicadores de alcance, retenção e desempenho dos canais.</p></div></div><div class="panel"><div class="panel-head"><h3>Visão consolidada</h3><span class="tag warn">Sem dados</span></div><div class="empty-note">Os dados serão carregados pelo Metricool MCP após a conexão.</div></div></section>
 <section class="page" id="integrations"><div class="page-head"><div><div class="eyebrow">CONEXÕES DO ECOSSISTEMA</div><h1>Integrações</h1><p>Conecte os serviços que alimentam a operação Warka.</p></div></div><div class="cards-3">
-<div class="panel feature"><div class="bigicon">M</div><h3>Metricool via MCP</h3><p>Servidor oficial, descoberta de ferramentas e consulta de marcas.</p><div class="connect-status" id="metricool-status">OAuth Metricool não autorizado.</div><label class="field-label" for="warka-api-base">Endereço HTTPS do backend Warka</label><input class="connect-input" id="warka-api-base" type="url" placeholder="https://seu-backend.example.com"><label class="field-label" for="warka-admin-token">Token administrativo Warka</label><input class="connect-input" id="warka-admin-token" type="password" placeholder="WARKA_ADMIN_TOKEN"><div class="connect-actions"><button class="primary" type="button" onclick="connectMetricool()">Conectar Metricool</button><button class="secondary" type="button" onclick="testMetricool()">Testar conexão</button><button class="secondary" type="button" onclick="loadMetricoolBrands()">Carregar marcas</button><button class="secondary" type="button" onclick="disconnectMetricool()">Desconectar</button></div><pre class="connect-output" id="metricool-output">A chave Metricool fica no servidor. Não cole a chave aqui.</pre></div>
+<div class="panel feature"><div class="bigicon">M</div><h3>Metricool via MCP</h3><p>Servidor oficial, descoberta de ferramentas e consulta de marcas.</p><div class="connect-status" id="metricool-status">OAuth Metricool não autorizado.</div><label class="field-label" for="warka-api-base">Endereço HTTPS do backend Warka</label><input class="connect-input" id="warka-api-base" type="url" placeholder="https://seu-backend.example.com"><label class="field-label" for="warka-admin-token">Token administrativo Warka</label><input class="connect-input" id="warka-admin-token" type="password" placeholder="WARKA_ADMIN_TOKEN"><div class="connect-actions"><button class="primary" type="button" onclick="connectMetricool()">Conectar Metricool</button><button class="secondary" type="button" onclick="testMetricool()">Testar conexão</button><button class="secondary" type="button" onclick="loadMetricoolBrands()">Carregar marcas</button><button class="secondary" type="button" onclick="disconnectMetricool()">Desconectar</button></div><label class="field-label" for="metricool-tool-select">Ferramenta MCP</label><select class="connect-input" id="metricool-tool-select"><option value="">Conecte o Metricool para listar ferramentas</option></select><label class="field-label" for="metricool-tool-args">Argumentos JSON</label><textarea class="connect-input" id="metricool-tool-args" rows="4">{}</textarea><div class="connect-actions"><button class="secondary" type="button" onclick="callMetricoolTool()">Executar ferramenta MCP</button></div><small style="display:block;color:#999;margin-top:8px">A execução é manual. Ferramentas de publicação ou alteração só serão chamadas quando você clicar em Executar.</small><pre class="connect-output" id="metricool-output">A chave Metricool fica no servidor. Não cole a chave aqui.</pre></div>
 <div class="panel feature"><div class="bigicon">n8</div><h3>n8n</h3><p>Orquestração de tarefas, gatilhos e rotinas automáticas.</p><span class="tag warn">Não configurado</span></div>
 <div class="panel feature"><div class="bigicon">✳</div><h3>Gemini API</h3><p>Geração e análise de conteúdo pela API do Google AI Studio.</p><span class="tag warn">Não configurado</span></div>
 <div class="panel feature"><div class="bigicon">F</div><h3>FFmpeg</h3><p>Motor local para edição e processamento de mídia.</p><span class="tag">Não instalado</span></div>
@@ -100,10 +100,24 @@ async function connectMetricool(){
   }catch(error){status.textContent='Não conectado';out.textContent=error.message;}
 }
 async function testMetricool(){
-  const status=document.getElementById('metricool-status'),out=document.getElementById('metricool-output');
+  const status=document.getElementById('metricool-status'),out=document.getElementById('metricool-output'),select=document.getElementById('metricool-tool-select');
   status.textContent='Testando conexão…';
-  try{const data=await metricoolRequest('/api/metricool/status');status.textContent='Conectado · '+data.toolCount+' ferramentas MCP.';out.textContent=data.tools.map(t=>t.name+' · '+t.description).join('\n');}
-  catch(error){status.textContent='Não conectado';out.textContent=error.message;}
+  try{
+    const data=await metricoolRequest('/api/metricool/status');
+    status.textContent='Conectado · '+data.toolCount+' ferramentas MCP.';
+    select.replaceChildren();
+    data.tools.forEach(tool=>{const option=document.createElement('option');option.value=tool.name;option.textContent=tool.name+' · '+tool.description;select.appendChild(option);});
+    out.textContent=data.tools.map(t=>t.name+' · '+t.description).join('\n');
+  }catch(error){status.textContent='Não conectado';out.textContent=error.message;}
+}
+async function callMetricoolTool(){
+  const out=document.getElementById('metricool-output'),name=document.getElementById('metricool-tool-select').value;
+  try{
+    if(!name)throw new Error('Selecione uma ferramenta MCP.');
+    const args=JSON.parse(document.getElementById('metricool-tool-args').value||'{}');
+    const data=await metricoolRequest('/api/metricool/call',{method:'POST',body:JSON.stringify({name,arguments:args})});
+    out.textContent=JSON.stringify(data.result,null,2);
+  }catch(error){out.textContent=error.message;}
 }
 async function loadMetricoolBrands(){
   const out=document.getElementById('metricool-output');out.textContent='Carregando marcas…';
