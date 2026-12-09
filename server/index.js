@@ -201,12 +201,14 @@ app.post("/api/metricool/oauth/disconnect", requireAdmin, async (req, res) => {
 async function withMetricool(req, res, operation) {
   let provider;
   let pair;
+  let mcpConnected = false;
   try {
     provider = await createMetricoolOAuthProvider();
     if (!(await provider.tokens())?.access_token) {
       return res.status(409).json({ connected: false, error: "Metricool ainda não autorizado. Use Conectar Metricool." });
     }
     pair = await connectMetricool(provider);
+    mcpConnected = true;
     const result = await operation(pair.client);
     return res.json(result);
   } catch (error) {
@@ -220,7 +222,14 @@ async function withMetricool(req, res, operation) {
         details: error.toolArguments || null
       });
     }
-    return res.status(502).json({ connected: false, error: "Falha ao comunicar com o Metricool MCP. Tente reconectar se a autorização expirou.", diagnostic: describeSafeError(error) });
+    return res.status(502).json({
+      connected: mcpConnected,
+      operationFailed: mcpConnected,
+      error: mcpConnected
+        ? "A conexão MCP foi estabelecida, mas a operação solicitada falhou."
+        : "Falha ao estabelecer comunicação com o Metricool MCP.",
+      diagnostic: describeSafeError(error)
+    });
   } finally {
     if (pair) {
       try { await pair.client.close(); } catch {}
