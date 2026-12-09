@@ -142,7 +142,7 @@ export class MetricoolOAuthProvider {
   async saveClientInformation(info, ctx) {
     if (!ctx?.issuer) throw new Error("O emissor OAuth não foi informado.");
     this.store.data.clients[ctx.issuer] = info;
-    await await this.store.save();
+    await this.store.save();
   }
 
   async tokens() {
