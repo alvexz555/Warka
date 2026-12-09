@@ -207,7 +207,7 @@ async function testMetricool(){
     status.textContent=(error.connected?'MCP conectado, mas houve falha na consulta: ':'Falha na verificação: ')+error.message;
     setMetricoolState(error.connected?'connected':'disconnected',error.message);
     out.textContent=error.diagnostic
-      ? error.message+'\\n\\nDiagnóstico técnico:\\n'+JSON.stringify(error.diagnostic,null,2)
+      ? error.message+'\n\nDiagnóstico técnico:\n'+JSON.stringify(error.diagnostic,null,2)
       : error.message;
   }
 }
@@ -263,9 +263,9 @@ async function loadMetricoolBrands(){
     const root=document.getElementById('metricool-brands');
     if(root)root.textContent='Não foi possível carregar as marcas: '+error.message;
     out.textContent=error.details
-      ? error.message+'\\n\\nSchema e campos exigidos:\\n'+JSON.stringify(error.details,null,2)
+      ? error.message+'\n\nSchema e campos exigidos:\n'+JSON.stringify(error.details,null,2)
       : error.diagnostic
-        ? error.message+'\\n\\nDiagnóstico técnico:\\n'+JSON.stringify(error.diagnostic,null,2)
+        ? error.message+'\n\nDiagnóstico técnico:\n'+JSON.stringify(error.diagnostic,null,2)
         : error.message;
   }
 }
