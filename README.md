@@ -1,5 +1,23 @@
 # Warka · A.RISE Operations
 
+## Gemini Developer API
+
+The backend includes a server-side adapter for the official Gemini Interactions API.
+
+### Configuration
+
+1. Create an API key in [Google AI Studio](https://aistudio.google.com/apikey).
+2. Add `GEMINI_API_KEY` to the backend environment (Render environment variables). Never put the key in frontend code, GitHub, or a browser request.
+3. Optionally set `GEMINI_MODEL`; the default is `gemini-3.8-flash`.
+4. Redeploy the backend after setting the variables.
+
+### Protected endpoints
+
+- `GET /api/gemini/status` reports whether the key is configured and which model is selected.
+- `POST /api/gemini/generate` accepts `{"prompt":"..."}` and returns generated text.
+
+Both endpoints require `Authorization: Bearer <WARKA_ADMIN_TOKEN>`. Generation requests use the Interactions API with `store: false`; Warka will own persistent context and memory rather than storing prompts in Gemini. The initial adapter is stateless: each request is independent until Warka Core adds its own context manager.
+
 ## Metricool MCP OAuth
 
 The Warka backend connects to the official Metricool MCP endpoint `https://ai.metricool.com/mcp` using the OAuth authorization-code flow with PKCE. It does **not** use the Metricool API key or the `X-Mc-Auth` header. This is the correct route for Metricool Free accounts.
@@ -69,4 +87,4 @@ Admin endpoints require `Authorization: Bearer <WARKA_ADMIN_TOKEN>`. Never place
 
 ### Other services
 
-n8n, Gemini Developer API and FFmpeg remain separate adapters and are not represented as connected until their own credentials and services are configured.
+n8n and FFmpeg remain separate adapters and are not represented as connected until their own credentials and services are configured.
