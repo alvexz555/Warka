@@ -14,6 +14,7 @@ test("brand discovery prefers an explicit get/list brands tool", () => {
     { name: "get_brands", description: "Return account brands" }
   ];
   assert.equal(findBrandsTool(tools).name, "get_brands");
+  assert.equal(findBrandsTool([{ name: "update_brand_settings", description: "Update a brand" }]), null);
   assert.equal(findBrandsTool([]), null);
 });
 
