@@ -226,8 +226,8 @@ function showSelectedToolSchema(){
   required.forEach(key=>{args[key]=exampleValueForSchema(properties[key]);});
   document.getElementById('metricool-tool-args').value=JSON.stringify(args,null,2);
   document.getElementById('metricool-output').textContent=
-    'Ferramenta: '+option.value+'\\nDescrição: '+option.textContent+'\\n\\nSchema de argumentos:\\n'+JSON.stringify(schema,null,2)+
-    (required.length?'\\n\\nCampos obrigatórios preenchidos com valores-exemplo. Revise antes de executar.':'\\n\\nNenhum argumento obrigatório declarado.');
+    'Ferramenta: '+option.value+'\nDescrição: '+option.textContent+'\n\nSchema de argumentos:\n'+JSON.stringify(schema,null,2)+
+    (required.length?'\n\nCampos obrigatórios preenchidos com valores-exemplo. Revise antes de executar.':'\n\nNenhum argumento obrigatório declarado.');
 }
 document.getElementById('metricool-tool-select').addEventListener('change',showSelectedToolSchema);
 
@@ -240,7 +240,7 @@ async function callMetricoolTool(){
     out.textContent=JSON.stringify(data.result,null,2);
   }catch(error){
     out.textContent=error.details
-      ? error.message+'\\n\\nDetalhes da ferramenta:\\n'+JSON.stringify(error.details,null,2)
+      ? error.message+'\n\nDetalhes da ferramenta:\n'+JSON.stringify(error.details,null,2)
       : error.message;
   }
 }
