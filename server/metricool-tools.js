@@ -8,9 +8,8 @@ export function extractMcpError(result) {
 
 export function findBrandsTool(tools = []) {
   const matches = tools.filter(tool => /brand|marca/i.test(tool.name + " " + (tool.description || "")));
-  return matches.find(tool => /^(get|list)[_-]?brands?$/i.test(tool.name))
-    || matches.find(tool => /get[_-]?brands|list[_-]?brands/i.test(tool.name))
-    || matches[0]
+  return matches.find(tool => /^(get|list|retrieve|fetch)[_-]?(account[_-]?)?brands?$/i.test(tool.name))
+    || matches.find(tool => /\\b(list|retrieve|fetch|return)\\b.{0,50}\\bbrands?\\b/i.test(tool.description || ""))
     || null;
 }
 
