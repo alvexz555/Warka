@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
 
-const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+const html = ["../warka-1.js","../warka-2.js","../warka-3.js","../warka-4.js"].map(path => readFileSync(new URL(path, import.meta.url), "utf8")).join('');
 const start = html.indexOf("function isValidTimeZone(");
 const end = html.indexOf("function safePostText(", start);
 assert.ok(start >= 0 && end > start, "scheduled-post parser helpers should exist in index.html");
