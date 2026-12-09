@@ -188,7 +188,7 @@ async function testMetricool(){
     setMetricoolState('connected','Conexão MCP validada · '+data.toolCount+' ferramentas disponíveis.');
     select.replaceChildren();
     data.tools.forEach(tool=>{const option=document.createElement('option');option.value=tool.name;option.textContent=tool.name+' · '+tool.description;select.appendChild(option);});
-    out.textContent=data.tools.map(t=>t.name+' · '+t.description).join('\\n');
+    out.textContent=data.tools.map(t=>t.name+' · '+t.description).join('\n');
     await loadMetricoolBrands();
   }catch(error){
     status.textContent='Falha na verificação: '+error.message;
