@@ -95,6 +95,12 @@ export class EncryptedPostgresStore {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `);
+    // Ensure the singleton row exists before transactions use SELECT FOR UPDATE.
+    // A missing row cannot be locked, so concurrent first writes could otherwise race.
+    await store.pool.query(
+      "INSERT INTO warka_oauth_state (id, envelope, updated_at) VALUES (1, $1, NOW()) ON CONFLICT (id) DO NOTHING",
+      [store.encrypt(EMPTY_STATE())]
+    );
     const result = await store.pool.query("SELECT envelope FROM warka_oauth_state WHERE id = 1");
     store.data = result.rows[0] ? store.decrypt(result.rows[0].envelope) : EMPTY_STATE();
     return store;
