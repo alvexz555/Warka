@@ -5,3 +5,6 @@ node_modules/
 npm-debug.log*
 dist/
 .DS_Store
+
+# Encrypted OAuth token store and runtime data
+data/
