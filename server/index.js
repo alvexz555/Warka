@@ -8,6 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createMetricoolOAuthProvider } from "./metricool-oauth.js";
 import { evaluateOAuthFitness, describeOAuthErrorSafe } from "./oauth-fitness.js";
+import { extractMcpError, findBrandsTool, requiredToolArguments } from "./metricool-tools.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
@@ -37,14 +38,6 @@ function describeSafeError(error) {
     status: error?.status ?? error?.statusCode ?? error?.cause?.status ?? null,
     cause: typeof error?.cause?.message === "string" ? error.cause.message : null
   };
-}
-
-function extractMcpError(result) {
-  if (!result?.isError) return null;
-  const messages = Array.isArray(result.content)
-    ? result.content.filter(part => part?.type === "text").map(part => part.text).filter(Boolean)
-    : [];
-  return messages.join("\n").slice(0, 2000) || "O servidor Metricool MCP marcou a operação como falha sem fornecer detalhes.";
 }
 
 async function callMetricoolTool(client, tool, args = {}) {
@@ -260,10 +253,7 @@ app.get("/api/metricool/status", requireAdmin, (req, res) =>
 app.get("/api/metricool/brands", requireAdmin, (req, res) =>
   withMetricool(req, res, async client => {
     const { tools = [] } = await client.listTools();
-    const brandTools = tools.filter(tool => /brand|marca/i.test(tool.name + " " + (tool.description || "")));
-    const brandsTool = brandTools.find(tool => /^(get|list)[_-]?brands?$/i.test(tool.name))
-      || brandTools.find(tool => /get[_-]?brands|list[_-]?brands/i.test(tool.name))
-      || brandTools[0];
+    const brandsTool = findBrandsTool(tools);
     if (!brandsTool) {
       const error = new Error("O Metricool MCP não anunciou nenhuma ferramenta relacionada a marcas.");
       error.name = "MetricoolToolExecutionError";
@@ -271,7 +261,7 @@ app.get("/api/metricool/brands", requireAdmin, (req, res) =>
       throw error;
     }
     const schema = brandsTool.inputSchema || { type: "object", properties: {} };
-    const required = Array.isArray(schema.required) ? schema.required : [];
+    const required = requiredToolArguments(brandsTool);
     if (required.length) {
       const error = new Error("A ferramenta de marcas exige argumentos. Selecione-a na lista de ferramentas e preencha os campos obrigatórios.");
       error.name = "MetricoolToolExecutionError";
