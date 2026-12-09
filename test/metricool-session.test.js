@@ -112,5 +112,7 @@ test("concurrent requests share one stale-session check and one reconnect", asyn
   assert.equal(connects, 2);
   assert.equal(a, b);
   assert.equal(b, c);
-  assert.equal(pings, 2);
+  assert.equal(pings, 1); // The three calls share the check of the old session.
+  await manager.get();
+  assert.equal(pings, 2); // A subsequent call checks the new session.
 });
