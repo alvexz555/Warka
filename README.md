@@ -26,7 +26,14 @@ This integration cannot complete OAuth from GitHub Pages alone. Deploy the Node 
 7. Set a long random `WARKA_ADMIN_TOKEN`.
 8. Mount a persistent volume at `DATA_DIR` (default `./data`). The OAuth store is encrypted and written to `metricool-oauth.enc`.
 9. Install and start: `npm install`, `npm test`, `npm start`.
-10. In Warka > Integrações, enter the backend URL and admin token, then click **Conectar Metricool**. Sign in to Metricool and approve access in the browser.
+10. Or build and run the included Docker image with a persistent data volume:
+
+    ```sh
+    docker build -t warka-backend .
+    docker run -d --name warka-backend --restart unless-stopped -p 8787:8787 --env-file .env -v warka-data:/app/data warka-backend
+    ```
+
+11. In Warka > Integrações, enter the backend URL and admin token, then click **Conectar Metricool**. Sign in to Metricool and approve access in the browser.
 
 The exact OAuth callback URL is:
 
