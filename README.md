@@ -8,7 +8,7 @@ The Warka backend connects to the official Metricool MCP endpoint `https://ai.me
 
 - OAuth start endpoint that discovers the MCP authorization server and redirects the user to Metricool.
 - OAuth callback with one-time state validation and PKCE code exchange through the MCP TypeScript SDK.
-- Encrypted-at-rest storage for OAuth client registration and tokens (AES-256-GCM).
+- Encrypted-at-rest storage for OAuth client registration and tokens (AES-256-GCM), using PostgreSQL when `DATABASE_URL` is configured and an encrypted local file for development.
 - Token refresh through the MCP SDK.
 - Authenticated status, brand discovery and tool-call endpoints.
 - Local disconnect endpoint. For a full revocation, also remove Warka from the authorized apps in Metricool.
@@ -23,17 +23,18 @@ This integration cannot complete OAuth from GitHub Pages alone. Deploy the Node 
 4. Set `WARKA_FRONTEND_URL` to the full Warka frontend URL.
 5. Set `WARKA_ALLOWED_ORIGIN` to the exact frontend origin (origin only, no path). For the GitHub Pages project site this is normally `https://alvexz555.github.io`.
 6. Generate `WARKA_ENCRYPTION_KEY` with `openssl rand -hex 32`. Keep it stable across restarts and backups. Losing it makes the encrypted OAuth store unreadable.
-7. Set a long random `WARKA_ADMIN_TOKEN`.
-8. Mount a persistent volume at `DATA_DIR` (default `./data`). The OAuth store is encrypted and written to `metricool-oauth.enc`.
-9. Install and start: `npm install`, `npm test`, `npm start`.
-10. Or build and run the included Docker image with a persistent data volume:
+7. Set `DATABASE_URL` to a durable PostgreSQL connection string. The backend creates its `warka_oauth_state` table automatically and stores one AES-256-GCM encrypted envelope. This is the recommended mode for Render because its free web-service filesystem is ephemeral.
+8. Set a long random `WARKA_ADMIN_TOKEN`.
+9. For local development without PostgreSQL, leave `DATABASE_URL` empty. The encrypted file fallback writes to `DATA_DIR` (default `./data`).
+10. Install and start: `npm install`, `npm test`, `npm start`.
+11. Or build and run the included Docker image with a persistent data volume:
 
     ```sh
     docker build -t warka-backend .
     docker run -d --name warka-backend --restart unless-stopped -p 8787:8787 --env-file .env -v warka-data:/app/data warka-backend
     ```
 
-11. In Warka > Integrações, enter the backend URL and admin token, then click **Conectar Metricool**. Sign in to Metricool and approve access in the browser.
+12. In Warka > Integrações, enter the backend URL and admin token, then click **Conectar Metricool**. Sign in to Metricool and approve access in the browser.
 
 The exact OAuth callback URL is:
 
@@ -59,10 +60,11 @@ Admin endpoints require `Authorization: Bearer <WARKA_ADMIN_TOKEN>`. Never place
 
 - Use HTTPS for both frontend and backend.
 - Keep the encryption key and admin token in the hosting provider's secret manager.
-- Use a persistent volume and one backend instance for this single-admin deployment. The encrypted file store is not a multi-user database or a distributed session store.
+- Use PostgreSQL and one backend instance for this single-admin deployment. OAuth records are encrypted before they reach PostgreSQL. The local encrypted file fallback is for development only, not Render Free.
 - Restrict backend access to the Warka frontend origin.
 - The OAuth callback validates a one-time random state before exchanging the authorization code.
 - The app does not publish content automatically. Human approval remains required before publishing.
+- GitHub Actions runs the backend test suite on pushes and pull requests to `warka-dev`.
 - The Metricool Free plan's limits continue to apply after connecting MCP.
 
 ### Other services
