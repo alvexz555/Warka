@@ -1,28 +1,24 @@
 # Warka · A.RISE Operations
 
-Interface visual inicial do Warka, com identidade A.RISE invertida: fundo branco, vermelho como destaque e preto na tipografia.
+## Metricool MCP backend
 
-## Preview local
-Abra `index.html diretamente no navegador. Não há etapa de build nem dependências para esta primeira camada visual.
+Backend Node 20+ que conecta ao endpoint oficial https://ai.metricool.com/mcp por MCP sobre HTTP. A chave é enviada apenas pelo backend no cabeçalho X-Mc-Auth.
 
-## Seções
-- Visão geral e estado dos serviços
-- Conteúdo
-- Estúdio de edição (preparação para FFmpeg)
-- Automações (preparação para n8n)
-- Analytics (Metricool)
-- Integrações (Metricool MCP, n8n, Gemini API e novos MCPs)
-- Configurações e diretrizes de segurança
+### Configuração
+1. Copie .env.example para .env.
+2. Defina METRICOOL_API_KEY e um valor forte para WARKA_ADMIN_TOKEN.
+3. Execute npm install e npm start.
+4. Hospede o backend Node com HTTPS e encaminhe /api para ele. GitHub Pages hospeda somente a interface estática.
+5. Na página Integrações, informe o token administrativo e teste.
 
-## Estado técnico
-Esta entrega é somente a camada visual navegável. Os estados de conexão são intencionalmente apresentados como pendentes/demonstração. Não há backend, login funcional, conexão MCP, chamadas Gemini, n8n ou FFmpeg nesta etapa.
+A chave da API fica em Configurações da conta > API. A documentação Metricool informa que a API programática está disponível nos planos Advanced e Custom. O MCP também oferece OAuth e funciona em todos os planos; o fluxo OAuth remoto ainda precisa ser implementado caso a conta não tenha acesso à chave.
 
-## Próximas etapas
-1. Implementar backend e autenticação administrativa.
-2. Conectar Metricool por um servidor MCP próprio.
-3. Configurar n8n como orquestrador.
-4. Adicionar Gemini Developer API com chave no servidor.
-5. Integrar processamento FFmpeg.
-6. Adicionar dados reais, logs e controles de aprovação.
+### Endpoints
+- GET /api/health
+- GET /api/metricool/status: testa o MCP e lista ferramentas
+- GET /api/metricool/brands: carrega marcas
+- POST /api/metricool/call: executa uma ferramenta anunciada pelo servidor
 
-Nunca coloque chaves ou tokens em arquivos do frontend.
+Rotas Metricool exigem Authorization: Bearer <WARKA_ADMIN_TOKEN>. Segredos ficam no ambiente do servidor, nunca no frontend. Use HTTPS. O token administrativo é uma proteção inicial, não substitui o login multiusuário planejado. A conexão e descoberta estão preparadas; agendamento/publicação pela interface ainda não foi ativado e a aprovação humana continuará obrigatória.
+
+n8n, Gemini Developer API e FFmpeg poderão entrar como adaptadores independentes.
