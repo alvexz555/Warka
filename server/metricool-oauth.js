@@ -136,12 +136,21 @@ export class MetricoolOAuthProvider {
   }
 
   async clientInformation(ctx) {
-    return ctx?.issuer ? this.store.data.clients[ctx.issuer] : undefined;
+    // This provider is dedicated to one configured Metricool MCP server.
+    // The SDK may omit ctx.issuer in some OAuth discovery/registration paths,
+    // so keep a single-server fallback while preserving issuer-keyed entries
+    // whenever the SDK supplies the issuer.
+    if (ctx?.issuer) {
+      return this.store.data.clients[ctx.issuer] || this.store.data.clients.__metricool__;
+    }
+    return this.store.data.clients.__metricool__ || Object.values(this.store.data.clients)[0];
   }
 
   async saveClientInformation(info, ctx) {
-    if (!ctx?.issuer) throw new Error("O emissor OAuth não foi informado.");
-    this.store.data.clients[ctx.issuer] = info;
+    // A single OAuth client store is safe here because this provider is only
+    // ever used with METRICOOL_MCP_URL (the Metricool authorization server).
+    const key = ctx?.issuer || "__metricool__";
+    this.store.data.clients[key] = info;
     await this.store.save();
   }
 
