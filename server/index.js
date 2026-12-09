@@ -158,16 +158,18 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
     stage = "mcp_list_tools";
     const { tools = [] } = await pair.client.listTools();
     if (!tools.length) throw new Error("OAuth concluído, mas o servidor não anunciou ferramentas MCP.");
-    provider.store.data.lastDiagnostic = { at: new Date().toISOString(), stage: "complete", success: true, toolCount: tools.length, error: null };
-    await provider.store.save();
+    await provider.store.update(data => {
+      data.lastDiagnostic = { at: new Date().toISOString(), stage: "complete", success: true, toolCount: tools.length, error: null };
+    });
     return res.redirect(frontendRedirect("connected"));
   } catch (error) {
     const safeError = describeOAuthErrorSafe(error);
     console.error("Metricool OAuth callback failed:", JSON.stringify({ stage, ...safeError }));
     if (provider) {
       try {
-        provider.store.data.lastDiagnostic = { at: new Date().toISOString(), stage, success: false, error: safeError };
-        await provider.store.save();
+        await provider.store.update(data => {
+          data.lastDiagnostic = { at: new Date().toISOString(), stage, success: false, error: safeError };
+        });
       } catch (diagnosticError) {
         console.error("Could not persist OAuth diagnostic:", JSON.stringify(describeOAuthErrorSafe(diagnosticError)));
       }
