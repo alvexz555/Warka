@@ -8,7 +8,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createMetricoolOAuthProvider } from "./metricool-oauth.js";
 import { evaluateOAuthFitness, describeOAuthErrorSafe } from "./oauth-fitness.js";
-import { extractMcpError, findBrandsTool, requiredToolArguments } from "./metricool-tools.js";
+import { extractMcpError, findBrandsTool, requiredToolArguments, hasOAuthCredentials } from "./metricool-tools.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
@@ -206,7 +206,9 @@ async function withMetricool(req, res, operation) {
   let mcpConnected = false;
   try {
     provider = await createMetricoolOAuthProvider();
-    if (!(await provider.tokens())?.access_token) {
+    const savedTokens = await provider.tokens();
+    // A valid refresh token is sufficient: the MCP OAuth client can refresh an expired/missing access token.
+    if (!hasOAuthCredentials(savedTokens)) {
       return res.status(409).json({ connected: false, error: "Metricool ainda não autorizado. Use Conectar Metricool." });
     }
     pair = await connectMetricool(provider);
