@@ -4,22 +4,31 @@ import { EncryptedPostgresStore } from "../server/metricool-oauth.js";
 
 function createFakePool() {
   const database = { envelope: null };
+  let lockTail = Promise.resolve();
   return {
     database,
     async connect() {
+      let releaseLock;
       return {
         async query(sql, values = []) {
           const normalized = sql.trim().toUpperCase();
           if (normalized.startsWith("SELECT ENVELOPE")) {
+            const previous = lockTail;
+            lockTail = new Promise(resolve => { releaseLock = resolve; });
+            await previous;
             return { rows: database.envelope ? [{ envelope: database.envelope }] : [] };
           }
           if (normalized.startsWith("INSERT INTO WARKA_OAUTH_STATE")) {
             database.envelope = values[0];
             return { rows: [] };
           }
+          if (normalized.startsWith("COMMIT") || normalized.startsWith("ROLLBACK")) {
+            releaseLock?.();
+            releaseLock = null;
+          }
           return { rows: [] };
         },
-        release() {}
+        release() { releaseLock?.(); }
       };
     }
   };
@@ -31,14 +40,15 @@ test("PostgreSQL updates merge against the latest encrypted state, not a stale p
   const firstProviderStore = new EncryptedPostgresStore(pool, secret);
   const secondProviderStore = new EncryptedPostgresStore(pool, secret);
 
-  await firstProviderStore.update(data => {
-    data.tokens = { access_token: "test-access", refresh_token: "test-refresh" };
-  });
-
-  // This store represents another HTTP request and still has its original empty snapshot.
-  await secondProviderStore.update(data => {
-    data.verifier = "test-pkce-verifier";
-  });
+  // Both provider instances start with empty in-memory snapshots and write concurrently.
+  await Promise.all([
+    firstProviderStore.update(data => {
+      data.tokens = { access_token: "test-access", refresh_token: "test-refresh" };
+    }),
+    secondProviderStore.update(data => {
+      data.verifier = "test-pkce-verifier";
+    })
+  ]);
 
   const persisted = firstProviderStore.decrypt(pool.database.envelope);
   assert.equal(persisted.tokens.access_token, "test-access");
