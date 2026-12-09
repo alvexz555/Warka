@@ -159,6 +159,23 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
     }
 
     stage = "token_exchange";
+    // Record only non-secret transaction facts before exchanging the one-time code.
+    const oauthTransaction = {
+      codePresent: typeof req.query.code === "string" && req.query.code.length > 0,
+      stateMatched: true,
+      verifierPresent: typeof provider.store.data.verifier === "string" && provider.store.data.verifier.length > 0,
+      clientRegistered: Object.keys(provider.store.data.clients || {}).length > 0,
+      callbackParameterNames: Object.keys(req.query).filter(key => !/code|token|secret/i.test(key)).slice(0, 12)
+    };
+    await provider.store.update(data => {
+      data.lastDiagnostic = {
+        at: new Date().toISOString(),
+        stage: "token_exchange_started",
+        success: false,
+        transaction: oauthTransaction,
+        error: null
+      };
+    });
     authTransport = new StreamableHTTPClientTransport(new URL(metricoolUrl), {
       authProvider: provider
     });
@@ -183,7 +200,14 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
     if (provider) {
       try {
         await provider.store.update(data => {
-          data.lastDiagnostic = { at: new Date().toISOString(), stage, success: false, error: safeError };
+          const previous = data.lastDiagnostic?.transaction || null;
+          data.lastDiagnostic = {
+            at: new Date().toISOString(),
+            stage,
+            success: false,
+            transaction: previous,
+            error: safeError
+          };
         });
       } catch (diagnosticError) {
         console.error("Could not persist OAuth diagnostic:", JSON.stringify(describeOAuthErrorSafe(diagnosticError)));
