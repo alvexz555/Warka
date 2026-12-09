@@ -3,18 +3,200 @@ import express from "express";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
 import cors from "cors";
+import { timingSafeEqual } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-const app=express(), port=Number(process.env.PORT||8787);
-const url=process.env.METRICOOL_MCP_URL||"https://ai.metricool.com/mcp";
-const key=process.env.METRICOOL_API_KEY||"", admin=process.env.WARKA_ADMIN_TOKEN||"";
-app.disable("x-powered-by"); app.use(helmet({contentSecurityPolicy:false})); app.use(express.json({limit:"1mb"}));
-app.use(cors({ origin: process.env.WARKA_ALLOWED_ORIGIN || false }));
-app.use("/api/",rateLimit({windowMs:60000,limit:90}));
-function auth(req,res,next){const token=(req.headers.authorization||"").replace(/^Bearer\s+/i,"");if(!admin)return res.status(503).json({error:"WARKA_ADMIN_TOKEN não configurado."});if(token!==admin)return res.status(401).json({error:"Não autorizado."});next();}
-async function metricool(fn){if(!key)throw Object.assign(new Error("Configure METRICOOL_API_KEY no backend."),{status:503});const c=new Client({name:"warka-operations",version:"0.2.0"});const t=new StreamableHTTPClientTransport(new URL(url),{requestInit:{headers:{"X-Mc-Auth":key}}});try{await c.connect(t);return await fn(c);}finally{try{await c.close();}catch{}try{await t.close();}catch{}}}
-app.get("/api/health",(_,r)=>r.json({ok:true}));
-app.get("/api/metricool/status",auth,async(_,r)=>{try{const x=await metricool(async c=>{const {tools=[]}=await c.listTools();return {connected:true,toolCount:tools.length,tools:tools.map(v=>({name:v.name,description:v.description||""}))};});r.json({configured:true,...x});}catch(e){r.status(e.status||502).json({connected:false,error:e.message});}});
-app.get("/api/metricool/brands",auth,async(_,r)=>{try{const x=await metricool(async c=>{const {tools=[]}=await c.listTools();const t=tools.find(v=>/get[_-]?brands|brands/i.test(v.name));if(!t)throw Error("Ferramenta de marcas não anunciada pelo MCP.");return c.callTool({name:t.name,arguments:{}});});r.json({ok:true,result:x});}catch(e){r.status(e.status||502).json({ok:false,error:e.message});}});
-app.post("/api/metricool/call",auth,async(q,r)=>{const {name,arguments:args={}}=q.body||{};if(typeof name!=="string"||!args||typeof args!=="object"||Array.isArray(args))return r.status(400).json({error:"Nome e argumentos inválidos."});try{const x=await metricool(async c=>{const {tools=[]}=await c.listTools();if(!tools.some(v=>v.name===name))throw Error("Ferramenta não disponível.");return c.callTool({name,arguments:args});});r.json({ok:true,result:x});}catch(e){r.status(e.status||502).json({ok:false,error:e.message});}});
-app.listen(port,()=>console.log("Warka backend listening on "+port));
+import { createMetricoolOAuthProvider } from "./metricool-oauth.js";
+
+const app = express();
+const port = Number(process.env.PORT || 8787);
+const metricoolUrl = process.env.METRICOOL_MCP_URL || "https://ai.metricool.com/mcp";
+const adminToken = process.env.WARKA_ADMIN_TOKEN || "";
+
+app.disable("x-powered-by");
+app.use(helmet({ contentSecurityPolicy: false }));
+app.use(express.json({ limit: "1mb" }));
+app.use(cors({
+  origin: process.env.WARKA_ALLOWED_ORIGIN || false,
+  methods: ["GET", "POST", "OPTIONS"],
+  allowedHeaders: ["Authorization", "Content-Type"]
+}));
+app.use("/api/", rateLimit({ windowMs: 60_000, limit: 90 }));
+
+function requireAdmin(req, res, next) {
+  const supplied = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+  if (!adminToken) return res.status(503).json({ error: "WARKA_ADMIN_TOKEN não configurado no servidor." });
+  const a = Buffer.from(supplied);
+  const b = Buffer.from(adminToken);
+  if (a.length !== b.length || !timingSafeEqual(a, b)) {
+    return res.status(401).json({ error: "Não autorizado." });
+  }
+  next();
+}
+
+function createClient(provider) {
+  const client = new Client({ name: "warka-operations", version: "1.0.0" });
+  const transport = new StreamableHTTPClientTransport(new URL(metricoolUrl), {
+    authProvider: provider
+  });
+  return { client, transport };
+}
+
+async function connectMetricool(provider) {
+  const pair = createClient(provider);
+  await pair.client.connect(pair.transport);
+  return pair;
+}
+
+function frontendRedirect(status) {
+  const base = process.env.WARKA_FRONTEND_URL;
+  if (!base) throw new Error("WARKA_FRONTEND_URL não configurado.");
+  const target = new URL(base);
+  if (target.protocol !== "https:") throw new Error("WARKA_FRONTEND_URL precisa usar HTTPS.");
+  target.searchParams.set("metricool", status);
+  return target.toString();
+}
+
+app.get("/api/health", (_, res) => res.json({ ok: true, service: "warka-backend" }));
+
+// Starts the official Metricool MCP OAuth authorization-code + PKCE flow.
+app.post("/api/metricool/oauth/start", requireAdmin, async (_, res) => {
+  let provider;
+  let pair;
+  try {
+    provider = createMetricoolOAuthProvider();
+    provider.authorizationUrl = null;
+    pair = createClient(provider);
+    try {
+      await pair.client.connect(pair.transport);
+      const { tools = [] } = await pair.client.listTools();
+      return res.json({ connected: true, toolCount: tools.length });
+    } catch (error) {
+      if (provider.authorizationUrl) {
+        return res.json({ connected: false, authorizationUrl: provider.authorizationUrl });
+      }
+      throw error;
+    }
+  } catch (error) {
+    return res.status(502).json({ error: error.message || "Não foi possível iniciar o OAuth do Metricool." });
+  } finally {
+    if (pair) {
+      try { await pair.client.close(); } catch {}
+      try { await pair.transport.close(); } catch {}
+    }
+  }
+});
+
+// OAuth callback is protected by the one-time random state generated before redirect.
+app.get("/api/metricool/oauth/callback", async (req, res) => {
+  let provider;
+  let authTransport;
+  let pair;
+  try {
+    provider = createMetricoolOAuthProvider();
+    const expected = provider.store.data.state || "";
+    const received = String(req.query.state || "");
+    const a = Buffer.from(expected);
+    const b = Buffer.from(received);
+    if (!expected || a.length !== b.length || !timingSafeEqual(a, b)) {
+      return res.status(400).send("Sessão OAuth inválida ou expirada. Volte à Warka e tente conectar novamente.");
+    }
+    if (req.query.error || !req.query.code) {
+      provider.clearAuthorizationState();
+      return res.redirect(frontendRedirect("error"));
+    }
+
+    authTransport = new StreamableHTTPClientTransport(new URL(metricoolUrl), {
+      authProvider: provider
+    });
+    await authTransport.finishAuth(new URLSearchParams(
+      Object.entries(req.query).map(([key, value]) => [key, String(value)])
+    ));
+    provider.clearAuthorizationState();
+
+    pair = await connectMetricool(provider);
+    const { tools = [] } = await pair.client.listTools();
+    if (!tools.length) throw new Error("OAuth concluído, mas o servidor não anunciou ferramentas MCP.");
+    return res.redirect(frontendRedirect("connected"));
+  } catch (error) {
+    console.error("Metricool OAuth callback failed:", error.message);
+    try {
+      if (provider) provider.clearAuthorizationState();
+      return res.redirect(frontendRedirect("error"));
+    } catch {
+      return res.status(502).send("Não foi possível concluir a conexão Metricool. Verifique a configuração do backend.");
+    }
+  } finally {
+    if (pair) {
+      try { await pair.client.close(); } catch {}
+      try { await pair.transport.close(); } catch {}
+    }
+    if (authTransport) {
+      try { await authTransport.close(); } catch {}
+    }
+  }
+});
+
+app.post("/api/metricool/oauth/disconnect", requireAdmin, (req, res) => {
+  try {
+    createMetricoolOAuthProvider().disconnect();
+    res.json({ ok: true, connected: false, message: "Credenciais locais removidas. Se necessário, revogue também o acesso na sua conta Metricool." });
+  } catch (error) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+async function withMetricool(req, res, operation) {
+  let provider;
+  let pair;
+  try {
+    provider = createMetricoolOAuthProvider();
+    if (!provider.tokens()?.access_token) {
+      return res.status(409).json({ connected: false, error: "Metricool ainda não autorizado. Use Conectar Metricool." });
+    }
+    pair = await connectMetricool(provider);
+    const result = await operation(pair.client);
+    return res.json(result);
+  } catch (error) {
+    console.error("Metricool MCP request failed:", error.message);
+    return res.status(502).json({ connected: false, error: "Falha ao comunicar com o Metricool MCP. Tente reconectar se a autorização expirou." });
+  } finally {
+    if (pair) {
+      try { await pair.client.close(); } catch {}
+      try { await pair.transport.close(); } catch {}
+    }
+  }
+}
+
+app.get("/api/metricool/status", requireAdmin, (req, res) =>
+  withMetricool(req, res, async client => {
+    const { tools = [] } = await client.listTools();
+    return { connected: true, toolCount: tools.length, tools: tools.map(tool => ({
+      name: tool.name,
+      description: tool.description || ""
+    })) };
+  })
+);
+
+app.get("/api/metricool/brands", requireAdmin, (req, res) =>
+  withMetricool(req, res, async client => {
+    const { tools = [] } = await client.listTools();
+    const brandsTool = tools.find(tool => /get[_-]?brands|brands/i.test(tool.name));
+    if (!brandsTool) throw new Error("Ferramenta de marcas não anunciada pelo MCP.");
+    return { ok: true, result: await client.callTool({ name: brandsTool.name, arguments: {} }) };
+  })
+);
+
+app.post("/api/metricool/call", requireAdmin, (req, res) => {
+  const { name, arguments: args = {} } = req.body || {};
+  if (typeof name !== "string" || !args || typeof args !== "object" || Array.isArray(args)) {
+    return res.status(400).json({ error: "Nome e argumentos inválidos." });
+  }
+  return withMetricool(req, res, async client => {
+    const { tools = [] } = await client.listTools();
+    if (!tools.some(tool => tool.name === name)) throw new Error("Ferramenta não disponível neste servidor MCP.");
+    return { ok: true, result: await client.callTool({ name, arguments: args }) };
+  });
+});
+
+app.listen(port, () => console.log("Warka backend listening on port " + port));
