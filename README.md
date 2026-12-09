@@ -1,24 +1,63 @@
 # Warka · A.RISE Operations
 
-## Metricool MCP backend
+## Metricool MCP OAuth
 
-Backend Node 20+ que conecta ao endpoint oficial https://ai.metricool.com/mcp por MCP sobre HTTP. A chave é enviada apenas pelo backend no cabeçalho X-Mc-Auth.
+The Warka backend connects to the official Metricool MCP endpoint `https://ai.metricool.com/mcp` using the OAuth authorization-code flow with PKCE. It does **not** use the Metricool API key or the `X-Mc-Auth` header. This is the correct route for Metricool Free accounts.
 
-### Configuração
-1. Copie .env.example para .env.
-2. Defina METRICOOL_API_KEY e um valor forte para WARKA_ADMIN_TOKEN.
-3. Execute npm install e npm start.
-4. Hospede o backend Node com HTTPS e encaminhe /api para ele. GitHub Pages hospeda somente a interface estática.
-5. Defina WARKA_ALLOWED_ORIGIN com a origem exata do frontend se estiver em outro domínio.\n6. Na página Integrações, informe o endereço do backend e o token administrativo e teste.
+### What is implemented
 
-A chave da API fica em Configurações da conta > API. A documentação Metricool informa que a API programática está disponível nos planos Advanced e Custom. O MCP também oferece OAuth e funciona em todos os planos; o fluxo OAuth remoto ainda precisa ser implementado caso a conta não tenha acesso à chave.
+- OAuth start endpoint that discovers the MCP authorization server and redirects the user to Metricool.
+- OAuth callback with one-time state validation and PKCE code exchange through the MCP TypeScript SDK.
+- Encrypted-at-rest storage for OAuth client registration and tokens (AES-256-GCM).
+- Token refresh through the MCP SDK.
+- Authenticated status, brand discovery and tool-call endpoints.
+- Local disconnect endpoint. For a full revocation, also remove Warka from the authorized apps in Metricool.
+
+### Deployment requirements
+
+This integration cannot complete OAuth from GitHub Pages alone. Deploy the Node backend on a public HTTPS host with a persistent writable volume.
+
+1. Use Node.js 20 or newer.
+2. Copy `.env.example` to `.env`.
+3. Set `WARKA_PUBLIC_URL` to the backend HTTPS origin, without a trailing slash.
+4. Set `WARKA_FRONTEND_URL` to the full Warka frontend URL.
+5. Set `WARKA_ALLOWED_ORIGIN` to the exact frontend origin (origin only, no path). For the GitHub Pages project site this is normally `https://alvexz555.github.io`.
+6. Generate `WARKA_ENCRYPTION_KEY` with `openssl rand -hex 32`. Keep it stable across restarts and backups. Losing it makes the encrypted OAuth store unreadable.
+7. Set a long random `WARKA_ADMIN_TOKEN`.
+8. Mount a persistent volume at `DATA_DIR` (default `./data`). The OAuth store is encrypted and written to `metricool-oauth.enc`.
+9. Install and start: `npm install`, `npm test`, `npm start`.
+10. In Warka > Integrações, enter the backend URL and admin token, then click **Conectar Metricool**. Sign in to Metricool and approve access in the browser.
+
+The exact OAuth callback URL is:
+
+```
+<WARKA_PUBLIC_URL>/api/metricool/oauth/callback
+```
+
+The backend sends this redirect URI during OAuth dynamic client registration. The MCP server/authorization server must support the standard OAuth flow and dynamic client registration for the connection to complete.
 
 ### Endpoints
-- GET /api/health
-- GET /api/metricool/status: testa o MCP e lista ferramentas
-- GET /api/metricool/brands: carrega marcas
-- POST /api/metricool/call: executa uma ferramenta anunciada pelo servidor
 
-Rotas Metricool exigem Authorization: Bearer <WARKA_ADMIN_TOKEN>. Segredos ficam no ambiente do servidor, nunca no frontend. Use HTTPS. O token administrativo é uma proteção inicial, não substitui o login multiusuário planejado. A conexão e descoberta estão preparadas; agendamento/publicação pela interface ainda não foi ativado e a aprovação humana continuará obrigatória.
+- `GET /api/health`
+- `POST /api/metricool/oauth/start` (admin)
+- `GET /api/metricool/oauth/callback` (OAuth state protected)
+- `POST /api/metricool/oauth/disconnect` (admin)
+- `GET /api/metricool/status` (admin)
+- `GET /api/metricool/brands` (admin)
+- `POST /api/metricool/call` (admin)
 
-n8n, Gemini Developer API e FFmpeg poderão entrar como adaptadores independentes.
+Admin endpoints require `Authorization: Bearer <WARKA_ADMIN_TOKEN>`. Never place Metricool OAuth tokens or the encryption key in frontend code. The frontend stores only the Warka admin token in the current browser session.
+
+### Security and operational notes
+
+- Use HTTPS for both frontend and backend.
+- Keep the encryption key and admin token in the hosting provider's secret manager.
+- Use a persistent volume and one backend instance for this single-admin deployment. The encrypted file store is not a multi-user database or a distributed session store.
+- Restrict backend access to the Warka frontend origin.
+- The OAuth callback validates a one-time random state before exchanging the authorization code.
+- The app does not publish content automatically. Human approval remains required before publishing.
+- The Metricool Free plan's limits continue to apply after connecting MCP.
+
+### Other services
+
+n8n, Gemini Developer API and FFmpeg remain separate adapters and are not represented as connected until their own credentials and services are configured.
