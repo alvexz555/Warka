@@ -87,3 +87,30 @@ test("reset closes the reusable session and clears connection state", async () =
   assert.equal(closed, 2);
   assert.equal(manager.status().connected, false);
 });
+
+test("concurrent requests share one stale-session check and one reconnect", async () => {
+  let connects = 0;
+  let pings = 0;
+  let firstHealthy = true;
+  const manager = createMetricoolSessionManager({
+    connect: async () => {
+      connects += 1;
+      const generation = connects;
+      return {
+        client: { async ping() {
+          pings += 1;
+          if (generation === 1 && !firstHealthy) throw new Error("expired");
+          await new Promise(resolve => setImmediate(resolve));
+        }, async close() {} },
+        transport: { async close() {} }
+      };
+    }
+  });
+  await manager.get();
+  firstHealthy = false;
+  const [a, b, c] = await Promise.all([manager.get(), manager.get(), manager.get()]);
+  assert.equal(connects, 2);
+  assert.equal(a, b);
+  assert.equal(b, c);
+  assert.equal(pings, 2);
+});
