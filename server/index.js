@@ -14,6 +14,8 @@ const metricoolUrl = process.env.METRICOOL_MCP_URL || "https://ai.metricool.com/
 const adminToken = process.env.WARKA_ADMIN_TOKEN || "";
 
 app.disable("x-powered-by");
+// Render terminates TLS at its proxy and forwards the original client address.
+app.set("trust proxy", 1);
 app.use(helmet({ contentSecurityPolicy: false }));
 app.use(express.json({ limit: "1mb" }));
 app.use(cors({
@@ -22,6 +24,19 @@ app.use(cors({
   allowedHeaders: ["Authorization", "Content-Type"]
 }));
 app.use("/api/", rateLimit({ windowMs: 60_000, limit: 90 }));
+
+function describeSafeError(error) {
+  const message = typeof error?.message === "string" && error.message.trim()
+    ? error.message.trim()
+    : (typeof error === "string" ? error : "Erro sem mensagem; consulte os campos de diagnóstico.");
+  return {
+    name: typeof error?.name === "string" ? error.name : typeof error,
+    message,
+    code: error?.code ?? error?.cause?.code ?? null,
+    status: error?.status ?? error?.statusCode ?? error?.cause?.status ?? null,
+    cause: typeof error?.cause?.message === "string" ? error.cause.message : null
+  };
+}
 
 function requireAdmin(req, res, next) {
   const supplied = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
@@ -124,7 +139,7 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
     if (!tools.length) throw new Error("OAuth concluído, mas o servidor não anunciou ferramentas MCP.");
     return res.redirect(frontendRedirect("connected"));
   } catch (error) {
-    console.error("Metricool OAuth callback failed:", error.message);
+    console.error("Metricool OAuth callback failed:", JSON.stringify(describeSafeError(error)));
     try {
       if (provider) await provider.clearAuthorizationState();
       return res.redirect(frontendRedirect("error"));
@@ -163,7 +178,7 @@ async function withMetricool(req, res, operation) {
     const result = await operation(pair.client);
     return res.json(result);
   } catch (error) {
-    console.error("Metricool MCP request failed:", error.message);
+    console.error("Metricool MCP request failed:", JSON.stringify(describeSafeError(error)));
     return res.status(502).json({ connected: false, error: "Falha ao comunicar com o Metricool MCP. Tente reconectar se a autorização expirou." });
   } finally {
     if (pair) {
