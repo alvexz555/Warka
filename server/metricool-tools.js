@@ -17,3 +17,10 @@ export function requiredToolArguments(tool) {
   const schema = tool?.inputSchema || { type: "object", properties: {} };
   return Array.isArray(schema.required) ? schema.required : [];
 }
+
+export function hasOAuthCredentials(tokens) {
+  return Boolean(
+    tokens && typeof tokens === "object" &&
+    (tokens.access_token || tokens.refresh_token)
+  );
+}
