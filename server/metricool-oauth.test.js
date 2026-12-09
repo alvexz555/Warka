@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EncryptedJsonStore, EncryptedPostgresStore, MetricoolOAuthProvider } from "./metricool-oauth.js";
 
-test("OAuth credentials persist encrypted and can be reopened", () => {
+test("OAuth credentials persist encrypted and can be reopened", async () => {
   const dir = mkdtempSync(join(tmpdir(), "warka-oauth-"));
   const filePath = join(dir, "oauth.enc");
   const secret = "test-encryption-secret-at-least-32-bytes";
@@ -14,10 +14,10 @@ test("OAuth credentials persist encrypted and can be reopened", () => {
     const provider = new MetricoolOAuthProvider(store, {
       redirectUrl: "https://warka.example/api/metricool/oauth/callback"
     });
-    provider.saveTokens({ access_token: "secret-access-token", refresh_token: "secret-refresh-token" });
-    provider.saveClientInformation({ client_id: "registered-client" }, { issuer: "https://auth.example" });
-    provider.saveCodeVerifier("pkce-verifier");
-    provider.saveDiscoveryState({ issuer: "https://auth.example" });
+    await provider.saveTokens({ access_token: "secret-access-token", refresh_token: "secret-refresh-token" });
+    await provider.saveClientInformation({ client_id: "registered-client" }, { issuer: "https://auth.example" });
+    await provider.saveCodeVerifier("pkce-verifier");
+    await provider.saveDiscoveryState({ issuer: "https://auth.example" });
     const raw = readFileSync(filePath, "utf8");
     assert.equal(raw.includes("secret-access-token"), false);
     assert.equal(raw.includes("secret-refresh-token"), false);
@@ -55,16 +55,16 @@ test("OAuth store rejects a wrong encryption key or tampering", () => {
   }
 });
 
-test("clearing the one-time callback state preserves discovery for refresh", () => {
+test("clearing the one-time callback state preserves discovery for refresh", async () => {
   const dir = mkdtempSync(join(tmpdir(), "warka-oauth-"));
   const filePath = join(dir, "oauth.enc");
   try {
     const store = new EncryptedJsonStore({ filePath, secret: "test-encryption-secret-at-least-32-bytes" });
     const provider = new MetricoolOAuthProvider(store, { redirectUrl: "https://warka.example/callback" });
-    provider.saveDiscoveryState({ issuer: "https://auth.example" });
-    provider.state();
-    provider.saveCodeVerifier("temporary-verifier");
-    provider.clearAuthorizationState();
+    await provider.saveDiscoveryState({ issuer: "https://auth.example" });
+    await provider.state();
+    await provider.saveCodeVerifier("temporary-verifier");
+    await provider.clearAuthorizationState();
     assert.equal(provider.store.data.state, null);
     assert.equal(provider.store.data.verifier, null);
     assert.equal(provider.discoveryState().issuer, "https://auth.example");
