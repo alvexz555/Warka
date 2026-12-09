@@ -193,8 +193,15 @@ async function testMetricool(){
     status.textContent='Conectado · '+data.toolCount+' ferramentas MCP.';
     setMetricoolState('connected','Conexão MCP validada · '+data.toolCount+' ferramentas disponíveis.');
     select.replaceChildren();
-    data.tools.forEach(tool=>{const option=document.createElement('option');option.value=tool.name;option.textContent=tool.name+' · '+tool.description;select.appendChild(option);});
+    data.tools.forEach(tool=>{
+      const option=document.createElement('option');
+      option.value=tool.name;
+      option.textContent=tool.name+' · '+tool.description;
+      option.dataset.schema=JSON.stringify(tool.inputSchema||{type:'object',properties:{}});
+      select.appendChild(option);
+    });
     out.textContent=data.tools.map(t=>t.name+' · '+t.description).join('\n');
+    showSelectedToolSchema();
     await loadMetricoolBrands();
   }catch(error){
     status.textContent=(error.connected?'MCP conectado, mas houve falha na consulta: ':'Falha na verificação: ')+error.message;
