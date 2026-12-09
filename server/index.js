@@ -7,6 +7,7 @@ import { timingSafeEqual } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createMetricoolOAuthProvider } from "./metricool-oauth.js";
+import { evaluateOAuthFitness, describeOAuthErrorSafe } from "./oauth-fitness.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
@@ -112,8 +113,10 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
   let provider;
   let authTransport;
   let pair;
+  let stage = "provider_initialization";
   try {
     provider = await createMetricoolOAuthProvider();
+    stage = "state_validation";
     const expected = provider.store.data.state || "";
     const received = String(req.query.state || "");
     const a = Buffer.from(expected);
@@ -122,10 +125,12 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
       return res.status(400).send("Sessão OAuth inválida ou expirada. Volte à Warka e tente conectar novamente.");
     }
     if (req.query.error || !req.query.code) {
+      stage = "authorization_response";
       await provider.clearAuthorizationState();
       return res.redirect(frontendRedirect("error"));
     }
 
+    stage = "token_exchange";
     authTransport = new StreamableHTTPClientTransport(new URL(metricoolUrl), {
       authProvider: provider
     });
@@ -134,12 +139,25 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
     ));
     await provider.clearAuthorizationState();
 
+    stage = "mcp_reconnect";
     pair = await connectMetricool(provider);
+    stage = "mcp_list_tools";
     const { tools = [] } = await pair.client.listTools();
     if (!tools.length) throw new Error("OAuth concluído, mas o servidor não anunciou ferramentas MCP.");
+    provider.store.data.lastDiagnostic = { at: new Date().toISOString(), stage: "complete", success: true, toolCount: tools.length, error: null };
+    await provider.store.save();
     return res.redirect(frontendRedirect("connected"));
   } catch (error) {
-    console.error("Metricool OAuth callback failed:", JSON.stringify(describeSafeError(error)));
+    const safeError = describeOAuthErrorSafe(error);
+    console.error("Metricool OAuth callback failed:", JSON.stringify({ stage, ...safeError }));
+    if (provider) {
+      try {
+        provider.store.data.lastDiagnostic = { at: new Date().toISOString(), stage, success: false, error: safeError };
+        await provider.store.save();
+      } catch (diagnosticError) {
+        console.error("Could not persist OAuth diagnostic:", JSON.stringify(describeOAuthErrorSafe(diagnosticError)));
+      }
+    }
     try {
       if (provider) await provider.clearAuthorizationState();
       return res.redirect(frontendRedirect("error"));
@@ -187,6 +205,16 @@ async function withMetricool(req, res, operation) {
     }
   }
 }
+
+app.get("/api/metricool/oauth/fitness", requireAdmin, async (req, res) => {
+  try {
+    const provider = await createMetricoolOAuthProvider();
+    return res.json(evaluateOAuthFitness({ env: process.env, store: provider.store }));
+  } catch (error) {
+    console.error("OAuth fitness check failed:", JSON.stringify(describeOAuthErrorSafe(error)));
+    return res.status(500).json({ ok: false, error: "Não foi possível executar o diagnóstico OAuth." });
+  }
+});
 
 app.get("/api/metricool/status", requireAdmin, (req, res) =>
   withMetricool(req, res, async client => {
