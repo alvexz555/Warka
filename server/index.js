@@ -39,6 +39,27 @@ function describeSafeError(error) {
   };
 }
 
+function extractMcpError(result) {
+  if (!result?.isError) return null;
+  const messages = Array.isArray(result.content)
+    ? result.content.filter(part => part?.type === "text").map(part => part.text).filter(Boolean)
+    : [];
+  return messages.join("\\n").slice(0, 2000) || "O servidor Metricool MCP marcou a operação como falha sem fornecer detalhes.";
+}
+
+async function callMetricoolTool(client, tool, args = {}) {
+  const result = await client.callTool({ name: tool.name, arguments: args });
+  const detail = extractMcpError(result);
+  if (detail) {
+    const error = new Error(detail);
+    error.name = "MetricoolToolExecutionError";
+    error.toolName = tool.name;
+    error.toolArguments = args;
+    throw error;
+  }
+  return result;
+}
+
 function requireAdmin(req, res, next) {
   const supplied = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!adminToken) return res.status(503).json({ error: "WARKA_ADMIN_TOKEN não configurado no servidor." });
@@ -197,7 +218,15 @@ async function withMetricool(req, res, operation) {
     return res.json(result);
   } catch (error) {
     console.error("Metricool MCP request failed:", JSON.stringify(describeSafeError(error)));
-    return res.status(502).json({ connected: false, error: "Falha ao comunicar com o Metricool MCP. Tente reconectar se a autorização expirou." });
+    if (error?.name === "MetricoolToolExecutionError") {
+      return res.status(422).json({
+        connected: true,
+        operationFailed: true,
+        tool: error.toolName,
+        error: error.message
+      });
+    }
+    return res.status(502).json({ connected: false, error: "Falha ao comunicar com o Metricool MCP. Tente reconectar se a autorização expirou.", diagnostic: describeSafeError(error) });
   } finally {
     if (pair) {
       try { await pair.client.close(); } catch {}
@@ -221,7 +250,8 @@ app.get("/api/metricool/status", requireAdmin, (req, res) =>
     const { tools = [] } = await client.listTools();
     return { connected: true, toolCount: tools.length, tools: tools.map(tool => ({
       name: tool.name,
-      description: tool.description || ""
+      description: tool.description || "",
+      inputSchema: tool.inputSchema || { type: "object", properties: {} }
     })) };
   })
 );
@@ -229,9 +259,26 @@ app.get("/api/metricool/status", requireAdmin, (req, res) =>
 app.get("/api/metricool/brands", requireAdmin, (req, res) =>
   withMetricool(req, res, async client => {
     const { tools = [] } = await client.listTools();
-    const brandsTool = tools.find(tool => /get[_-]?brands|brands/i.test(tool.name));
-    if (!brandsTool) throw new Error("Ferramenta de marcas não anunciada pelo MCP.");
-    return { ok: true, result: await client.callTool({ name: brandsTool.name, arguments: {} }) };
+    const brandTools = tools.filter(tool => /brand|marca/i.test(tool.name + " " + (tool.description || "")));
+    const brandsTool = brandTools.find(tool => /^(get|list)[_-]?brands?$/i.test(tool.name))
+      || brandTools.find(tool => /get[_-]?brands|list[_-]?brands/i.test(tool.name))
+      || brandTools[0];
+    if (!brandsTool) {
+      const error = new Error("O Metricool MCP não anunciou nenhuma ferramenta relacionada a marcas.");
+      error.name = "MetricoolToolExecutionError";
+      error.toolName = "brands";
+      throw error;
+    }
+    const schema = brandsTool.inputSchema || { type: "object", properties: {} };
+    const required = Array.isArray(schema.required) ? schema.required : [];
+    if (required.length) {
+      const error = new Error("A ferramenta de marcas exige argumentos. Selecione-a na lista de ferramentas e preencha os campos obrigatórios.");
+      error.name = "MetricoolToolExecutionError";
+      error.toolName = brandsTool.name;
+      error.toolArguments = { required, inputSchema: schema };
+      throw error;
+    }
+    return { ok: true, tool: brandsTool.name, result: await callMetricoolTool(client, brandsTool, {}) };
   })
 );
 
@@ -242,8 +289,9 @@ app.post("/api/metricool/call", requireAdmin, (req, res) => {
   }
   return withMetricool(req, res, async client => {
     const { tools = [] } = await client.listTools();
-    if (!tools.some(tool => tool.name === name)) throw new Error("Ferramenta não disponível neste servidor MCP.");
-    return { ok: true, result: await client.callTool({ name, arguments: args }) };
+    const tool = tools.find(item => item.name === name);
+    if (!tool) throw new Error("Ferramenta não disponível neste servidor MCP. Atualize a lista de ferramentas e tente novamente.");
+    return { ok: true, tool: name, result: await callMetricoolTool(client, tool, args) };
   });
 });
 
