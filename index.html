@@ -114,7 +114,11 @@ async function connectMetricool(){
     if(data.authorizationUrl){out.textContent='Redirecionando para o login oficial do Metricool…';window.location.assign(data.authorizationUrl);return;}
     if(data.connected){status.textContent='Conectado · '+data.toolCount+' ferramentas MCP.';out.textContent='Autorização já ativa.';return;}
     throw new Error('O backend não retornou uma URL de autorização.');
-  }catch(error){status.textContent='Não conectado';out.textContent=error.message;}
+  }catch(error){
+    const detail=error?.message||String(error)||'Erro desconhecido ao iniciar o OAuth.';
+    status.textContent='Falha ao iniciar Metricool: '+detail;
+    out.textContent='A solicitação de autorização falhou.\n\nDetalhe técnico: '+detail+'\n\nConfira os logs do serviço Warka no Render no mesmo horário. Não compartilhe tokens ou chaves.';
+  }
 }
 async function testMetricool(){
   const status=document.getElementById('metricool-status'),out=document.getElementById('metricool-output'),select=document.getElementById('metricool-tool-select');
