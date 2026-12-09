@@ -59,6 +59,11 @@ function frontendRedirect(status) {
 
 app.get("/api/health", (_, res) => res.json({ ok: true, service: "warka-backend" }));
 
+// Confirms backend reachability and the admin token without requiring Metricool OAuth.
+app.get("/api/admin/status", requireAdmin, (_, res) =>
+  res.json({ ok: true, service: "warka-backend", authenticated: true })
+);
+
 // Starts the official Metricool MCP OAuth authorization-code + PKCE flow.
 app.post("/api/metricool/oauth/start", requireAdmin, async (_, res) => {
   let provider;
