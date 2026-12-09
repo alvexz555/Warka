@@ -24,3 +24,11 @@ test("required arguments are read from the MCP input schema", () => {
   }), ["blogId", "start"]);
   assert.deepEqual(requiredToolArguments({ name: "get_brands" }), []);
 });
+
+test("OAuth credentials accept a refresh token when the access token is absent", async () => {
+  const { hasOAuthCredentials } = await import("../server/metricool-tools.js");
+  assert.equal(hasOAuthCredentials(null), false);
+  assert.equal(hasOAuthCredentials({}), false);
+  assert.equal(hasOAuthCredentials({ access_token: "access" }), true);
+  assert.equal(hasOAuthCredentials({ refresh_token: "refresh" }), true);
+});
