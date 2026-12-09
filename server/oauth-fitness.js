@@ -1,0 +1,83 @@
+const isNonEmptyString = value => typeof value === "string" && value.trim().length > 0;
+
+export function evaluateOAuthFitness({ env = process.env, store } = {}) {
+  const publicUrl = String(env.WARKA_PUBLIC_URL || "").replace(/\/$/, "");
+  let callbackUrl = null;
+  let publicUrlValid = false;
+  try {
+    const parsed = new URL(publicUrl);
+    publicUrlValid = parsed.protocol === "https:" && parsed.pathname === "/" &&
+      !parsed.search && !parsed.hash;
+    if (publicUrlValid) callbackUrl = parsed.origin + "/api/metricool/oauth/callback";
+  } catch {}
+
+  const data = store?.data || {};
+  const clients = data.clients && typeof data.clients === "object" ? Object.values(data.clients) : [];
+  const registeredUris = clients.flatMap(client =>
+    Array.isArray(client?.redirect_uris) ? client.redirect_uris.filter(isNonEmptyString) : []
+  );
+  const redirectMatch = callbackUrl ? registeredUris.includes(callbackUrl) : false;
+  const hasClient = clients.length > 0;
+  const hasState = isNonEmptyString(data.state);
+  const hasVerifier = isNonEmptyString(data.verifier);
+  const hasTokens = isNonEmptyString(data.tokens?.access_token);
+  const hasDiscovery = Boolean(data.discovery && typeof data.discovery === "object");
+  const lastDiagnostic = data.lastDiagnostic && typeof data.lastDiagnostic === "object"
+    ? data.lastDiagnostic
+    : null;
+
+  const checks = [
+    { id: "public_url", label: "URL pública HTTPS", status: publicUrlValid ? "pass" : "fail",
+      detail: publicUrlValid ? "URL pública válida." : "WARKA_PUBLIC_URL ausente ou inválida." },
+    { id: "oauth_client", label: "Cliente OAuth registrado", status: hasClient ? "pass" : "pending",
+      detail: hasClient ? "Metadados do cliente encontrados." : "Ainda não há cliente OAuth salvo." },
+    { id: "redirect_uri", label: "Redirect URI", status: !hasClient ? "pending" : redirectMatch ? "pass" : "fail",
+      detail: !hasClient ? "Aguardando registro do cliente OAuth." : redirectMatch ? "Callback coincide com um redirect URI registrado." : "Callback atual não coincide com os redirect URIs salvos." },
+    { id: "pkce_state", label: "Transação OAuth / PKCE", status: hasState && hasVerifier ? "pass" : hasState || hasVerifier ? "fail" : "idle",
+      detail: hasState && hasVerifier ? "State e verificador PKCE presentes." : hasState || hasVerifier ? "State ou verificador PKCE ausente." : "Nenhuma autorização está pendente neste momento." },
+    { id: "tokens", label: "Token persistido", status: hasTokens ? "pass" : "pending",
+      detail: hasTokens ? "Access token encontrado no armazenamento (valor oculto)." : "Nenhum access token persistido." },
+    { id: "discovery", label: "Metadados OAuth", status: hasDiscovery ? "pass" : "pending",
+      detail: hasDiscovery ? "Metadados de descoberta encontrados." : "Metadados de descoberta ainda não salvos." }
+  ];
+
+  const failed = checks.filter(check => check.status === "fail").length;
+  const pending = checks.filter(check => check.status === "pending").length;
+  const passed = checks.filter(check => check.status === "pass").length;
+  return {
+    ok: failed === 0,
+    summary: { passed, failed, pending, total: checks.length },
+    callbackUrl,
+    storage: store?.constructor?.name || "unknown",
+    checks,
+    lastAttempt: lastDiagnostic
+  };
+}
+
+export function describeOAuthErrorSafe(error) {
+  const safeString = value => typeof value === "string" ? value.slice(0, 500) : null;
+  const own = error && (typeof error === "object" || typeof error === "function")
+    ? Object.getOwnPropertyNames(error)
+    : [];
+  const read = key => {
+    try { return error?.[key]; } catch { return undefined; }
+  };
+  const cause = read("cause");
+  return {
+    name: safeString(read("name")) || typeof error,
+    message: safeString(read("message")) || "Erro sem mensagem.",
+    code: safeString(read("code")),
+    status: Number.isFinite(read("status")) ? read("status") : null,
+    oauthError: safeString(read("error")),
+    oauthDescription: safeString(read("error_description")),
+    cause: cause ? {
+      name: safeString(cause.name),
+      message: safeString(cause.message),
+      code: safeString(cause.code),
+      status: Number.isFinite(cause.status) ? cause.status : null
+    } : null,
+    availableProperties: own.filter(key =>
+      ["name", "message", "code", "status", "error", "error_description", "cause"].includes(key)
+    )
+  };
+}
