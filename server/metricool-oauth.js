@@ -156,10 +156,16 @@ export function createMetricoolOAuthProvider() {
     secret: process.env.WARKA_ENCRYPTION_KEY
   });
   const publicUrl = (process.env.WARKA_PUBLIC_URL || "").replace(/\/$/, "");
-  if (!publicUrl.startsWith("https://")) {
+  let parsedPublicUrl;
+  try {
+    parsedPublicUrl = new URL(publicUrl);
+  } catch {
     throw new Error("WARKA_PUBLIC_URL precisa ser uma URL HTTPS pública.");
   }
+  if (parsedPublicUrl.protocol !== "https:" || parsedPublicUrl.pathname !== "/" || parsedPublicUrl.search || parsedPublicUrl.hash) {
+    throw new Error("WARKA_PUBLIC_URL deve conter somente a origem HTTPS, sem caminho, query ou fragmento.");
+  }
   return new MetricoolOAuthProvider(store, {
-    redirectUrl: publicUrl + "/api/metricool/oauth/callback"
+    redirectUrl: parsedPublicUrl.origin + "/api/metricool/oauth/callback"
   });
 }
