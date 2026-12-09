@@ -77,8 +77,10 @@ export function describeOAuthErrorSafe(error) {
     message: safeString(read("message")) || "Erro sem mensagem.",
     code: safeString(read("code")),
     status: Number.isFinite(read("status")) ? read("status") : null,
-    oauthError: safeString(read("error")),
-    oauthDescription: safeString(read("error_description")),
+    errorClass: safeString(error?.constructor?.name) || safeString(read("name")) || typeof error,
+    sdkErrorCode: safeString(error?.constructor?.errorCode) || safeString(read("code")),
+    oauthError: safeString(read("error")) || safeString(error?.constructor?.errorCode),
+    oauthDescription: safeString(read("error_description")) || safeString(read("errorDescription")),
     cause: cause ? {
       name: safeString(cause.name),
       message: safeString(cause.message),
@@ -86,7 +88,7 @@ export function describeOAuthErrorSafe(error) {
       status: Number.isFinite(cause.status) ? cause.status : null
     } : null,
     availableProperties: own.filter(key =>
-      ["name", "message", "code", "status", "error", "error_description", "cause"].includes(key)
+      ["name", "message", "code", "status", "statusCode", "error", "error_description", "errorDescription", "cause"].includes(key)
     )
   };
 }
