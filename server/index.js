@@ -44,7 +44,7 @@ function extractMcpError(result) {
   const messages = Array.isArray(result.content)
     ? result.content.filter(part => part?.type === "text").map(part => part.text).filter(Boolean)
     : [];
-  return messages.join("\\n").slice(0, 2000) || "O servidor Metricool MCP marcou a operação como falha sem fornecer detalhes.";
+  return messages.join("\n").slice(0, 2000) || "O servidor Metricool MCP marcou a operação como falha sem fornecer detalhes.";
 }
 
 async function callMetricoolTool(client, tool, args = {}) {
