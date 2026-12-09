@@ -64,7 +64,7 @@ app.post("/api/metricool/oauth/start", requireAdmin, async (_, res) => {
   let provider;
   let pair;
   try {
-    provider = createMetricoolOAuthProvider();
+    provider = await createMetricoolOAuthProvider();
     provider.authorizationUrl = null;
     pair = createClient(provider);
     try {
@@ -102,7 +102,7 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
       return res.status(400).send("Sessão OAuth inválida ou expirada. Volte à Warka e tente conectar novamente.");
     }
     if (req.query.error || !req.query.code) {
-      provider.clearAuthorizationState();
+      await provider.clearAuthorizationState();
       return res.redirect(frontendRedirect("error"));
     }
 
@@ -121,7 +121,7 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
   } catch (error) {
     console.error("Metricool OAuth callback failed:", error.message);
     try {
-      if (provider) provider.clearAuthorizationState();
+      if (provider) await provider.clearAuthorizationState();
       return res.redirect(frontendRedirect("error"));
     } catch {
       return res.status(502).send("Não foi possível concluir a conexão Metricool. Verifique a configuração do backend.");
@@ -137,9 +137,9 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
   }
 });
 
-app.post("/api/metricool/oauth/disconnect", requireAdmin, (req, res) => {
+app.post("/api/metricool/oauth/disconnect", requireAdmin, async (req, res) => {
   try {
-    createMetricoolOAuthProvider().disconnect();
+    await (await createMetricoolOAuthProvider()).disconnect();
     res.json({ ok: true, connected: false, message: "Credenciais locais removidas. Se necessário, revogue também o acesso na sua conta Metricool." });
   } catch (error) {
     res.status(500).json({ error: error.message });
