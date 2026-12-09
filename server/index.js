@@ -9,8 +9,9 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createMetricoolOAuthProvider } from "./metricool-oauth.js";
 import { createMetricoolSessionManager } from "./metricool-session.js";
 import { evaluateOAuthFitness, describeOAuthErrorSafe } from "./oauth-fitness.js";
-import { extractMcpError, findBrandsTool, requiredToolArguments, hasOAuthCredentials } from "./metricool-tools.js";
+import { callMetricoolTool, findBrandsTool, requiredToolArguments, hasOAuthCredentials } from "./metricool-tools.js";
 import { registerOAuthRoutes } from "./oauth-routes.js";
+import { registerScheduledPostsRoute } from "./metricool-scheduled-posts.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
@@ -40,19 +41,6 @@ function describeSafeError(error) {
     status: error?.status ?? error?.statusCode ?? error?.cause?.status ?? null,
     cause: typeof error?.cause?.message === "string" ? error.cause.message : null
   };
-}
-
-async function callMetricoolTool(client, tool, args = {}) {
-  const result = await client.callTool({ name: tool.name, arguments: args });
-  const detail = extractMcpError(result);
-  if (detail) {
-    const error = new Error(detail);
-    error.name = "MetricoolToolExecutionError";
-    error.toolName = tool.name;
-    error.toolArguments = args;
-    throw error;
-  }
-  return result;
 }
 
 function requireAdmin(req, res, next) {
@@ -189,6 +177,13 @@ app.get("/api/metricool/brands", requireAdmin, (req, res) =>
     return { ok: true, tool: brandsTool.name, result: await callMetricoolTool(client, brandsTool, {}) };
   })
 );
+
+registerScheduledPostsRoute({
+  app,
+  requireAdmin,
+  withMetricool,
+  callTool: callMetricoolTool
+});
 
 app.post("/api/metricool/call", requireAdmin, (req, res) => {
   const { name, arguments: args = {} } = req.body || {};
