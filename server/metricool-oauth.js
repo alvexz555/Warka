@@ -53,6 +53,14 @@ export class EncryptedJsonStore {
     return parsed;
   }
 
+  async update(mutator) {
+    // Reload before each mutation so separate provider instances do not write stale snapshots.
+    this.data = this.read();
+    await mutator(this.data);
+    this.save();
+    return this.data;
+  }
+
   save() {
     mkdirSync(dirname(this.filePath), { recursive: true });
     const iv = randomBytes(12);
@@ -96,10 +104,10 @@ export class EncryptedPostgresStore {
     this.key = createHash("sha256").update(secret, "utf8").digest();
     this.data = EMPTY_STATE();
   }
-  encrypt() {
+  encrypt(data = this.data) {
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", this.key, iv);
-    const encrypted = Buffer.concat([cipher.update(JSON.stringify(this.data), "utf8"), cipher.final()]);
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify(data), "utf8"), cipher.final()]);
     return JSON.stringify({ version: 1, iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data: encrypted.toString("base64") });
   }
   decrypt(raw) {
@@ -112,12 +120,37 @@ export class EncryptedPostgresStore {
     if (parsed.version !== 1 || typeof parsed.clients !== "object") throw new Error("Armazenamento OAuth inválido.");
     return parsed;
   }
+  async update(mutator) {
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      const result = await client.query(
+        "SELECT envelope FROM warka_oauth_state WHERE id = 1 FOR UPDATE"
+      );
+      const latest = result.rows[0] ? this.decrypt(result.rows[0].envelope) : EMPTY_STATE();
+      await mutator(latest);
+      const envelope = this.encrypt(latest);
+      await client.query(
+        `INSERT INTO warka_oauth_state (id, envelope, updated_at) VALUES (1, $1, NOW())
+         ON CONFLICT (id) DO UPDATE SET envelope = EXCLUDED.envelope, updated_at = NOW()`,
+        [envelope]
+      );
+      await client.query("COMMIT");
+      this.data = latest;
+      return this.data;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      client.release();
+    }
+  }
+
+  // Kept for compatibility. OAuth provider writes use update() to avoid stale snapshots.
   async save() {
-    await this.pool.query(
-      `INSERT INTO warka_oauth_state (id, envelope, updated_at) VALUES (1, $1, NOW())
-       ON CONFLICT (id) DO UPDATE SET envelope = EXCLUDED.envelope, updated_at = NOW()`,
-      [this.encrypt()]
-    );
+    return this.update(latest => {
+      Object.assign(latest, this.data);
+    });
   }
 }
 
@@ -151,8 +184,7 @@ export class MetricoolOAuthProvider {
     // A single OAuth client store is safe here because this provider is only
     // ever used with METRICOOL_MCP_URL (the Metricool authorization server).
     const key = ctx?.issuer || "__metricool__";
-    this.store.data.clients[key] = info;
-    await this.store.save();
+    await this.store.update(data => { data.clients[key] = info; });
   }
 
   async tokens() {
@@ -160,19 +192,17 @@ export class MetricoolOAuthProvider {
   }
 
   async saveTokens(tokens) {
-    this.store.data.tokens = tokens;
-    await this.store.save();
+    await this.store.update(data => { data.tokens = tokens; });
   }
 
   async state() {
-    this.store.data.state = randomUUID();
-    await this.store.save();
-    return this.store.data.state;
+    const nextState = randomUUID();
+    await this.store.update(data => { data.state = nextState; });
+    return nextState;
   }
 
   async saveDiscoveryState(discovery) {
-    this.store.data.discovery = discovery;
-    await this.store.save();
+    await this.store.update(data => { data.discovery = discovery; });
   }
 
   async discoveryState() {
@@ -184,8 +214,7 @@ export class MetricoolOAuthProvider {
   }
 
   async saveCodeVerifier(verifier) {
-    this.store.data.verifier = verifier;
-    await this.store.save();
+    await this.store.update(data => { data.verifier = verifier; });
   }
 
   async codeVerifier() {
@@ -195,18 +224,20 @@ export class MetricoolOAuthProvider {
 
   async clearAuthorizationState() {
     // Keep authorization-server discovery metadata for future token refreshes.
-    this.store.data.state = null;
-    this.store.data.verifier = null;
-    await this.store.save();
+    await this.store.update(data => {
+      data.state = null;
+      data.verifier = null;
+    });
   }
 
   async disconnect() {
-    this.store.data.tokens = null;
-    this.store.data.clients = {};
-    this.store.data.state = null;
-    this.store.data.verifier = null;
-    this.store.data.discovery = null;
-    await this.store.save();
+    await this.store.update(data => {
+      data.tokens = null;
+      data.clients = {};
+      data.state = null;
+      data.verifier = null;
+      data.discovery = null;
+    });
   }
 }
 
