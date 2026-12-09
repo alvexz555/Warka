@@ -6,6 +6,7 @@ export function createMetricoolSessionManager({
 }) {
   let session = null;
   let connecting = null;
+  let checking = null;
   let failures = 0;
   let retryAt = 0;
   let lastError = null;
@@ -29,16 +30,29 @@ export function createMetricoolSessionManager({
 
   async function get() {
     if (session) {
-      try {
-        // MCP ping verifies the remote session before reusing it.
-        await session.client.ping();
+      if (!checking) {
+        const current = session;
+        checking = (async () => {
+          try {
+            // MCP ping verifies the remote session before reusing it.
+            await current.client.ping();
+            return current;
+          } catch (error) {
+            lastError = error?.message || "A sessão MCP deixou de responder.";
+            if (session === current) {
+              session = null;
+              await closeSession(current);
+            }
+            return null;
+          } finally {
+            checking = null;
+          }
+        })();
+      }
+      const healthy = await checking;
+      if (healthy && session === healthy) {
         lastUsedAt = new Date(now()).toISOString();
-        return session;
-      } catch (error) {
-        lastError = error?.message || "A sessão MCP deixou de responder.";
-        const stale = session;
-        session = null;
-        await closeSession(stale);
+        return healthy;
       }
     }
 
