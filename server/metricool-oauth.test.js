@@ -67,7 +67,7 @@ test("clearing the one-time callback state preserves discovery for refresh", asy
     await provider.clearAuthorizationState();
     assert.equal(provider.store.data.state, null);
     assert.equal(provider.store.data.verifier, null);
-    assert.equal(provider.discoveryState().issuer, "https://auth.example");
+    assert.equal((await provider.discoveryState()).issuer, "https://auth.example");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
