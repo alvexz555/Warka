@@ -142,7 +142,7 @@ export class MetricoolOAuthProvider {
   async saveClientInformation(info, ctx) {
     if (!ctx?.issuer) throw new Error("O emissor OAuth não foi informado.");
     this.store.data.clients[ctx.issuer] = info;
-    await this.store.save();
+    await await this.store.save();
   }
 
   async tokens() {
@@ -151,18 +151,18 @@ export class MetricoolOAuthProvider {
 
   async saveTokens(tokens) {
     this.store.data.tokens = tokens;
-    this.store.save();
+    await this.store.save();
   }
 
   async state() {
     this.store.data.state = randomUUID();
-    this.store.save();
+    await this.store.save();
     return this.store.data.state;
   }
 
   async saveDiscoveryState(discovery) {
     this.store.data.discovery = discovery;
-    this.store.save();
+    await this.store.save();
   }
 
   async discoveryState() {
@@ -175,7 +175,7 @@ export class MetricoolOAuthProvider {
 
   async saveCodeVerifier(verifier) {
     this.store.data.verifier = verifier;
-    this.store.save();
+    await this.store.save();
   }
 
   async codeVerifier() {
@@ -187,7 +187,7 @@ export class MetricoolOAuthProvider {
     // Keep authorization-server discovery metadata for future token refreshes.
     this.store.data.state = null;
     this.store.data.verifier = null;
-    this.store.save();
+    await this.store.save();
   }
 
   async disconnect() {
@@ -196,7 +196,7 @@ export class MetricoolOAuthProvider {
     this.store.data.state = null;
     this.store.data.verifier = null;
     this.store.data.discovery = null;
-    this.store.save();
+    await this.store.save();
   }
 }
 
