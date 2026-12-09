@@ -223,7 +223,8 @@ async function withMetricool(req, res, operation) {
         connected: true,
         operationFailed: true,
         tool: error.toolName,
-        error: error.message
+        error: error.message,
+        details: error.toolArguments || null
       });
     }
     return res.status(502).json({ connected: false, error: "Falha ao comunicar com o Metricool MCP. Tente reconectar se a autorização expirou.", diagnostic: describeSafeError(error) });
