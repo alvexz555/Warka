@@ -54,3 +54,21 @@ test("OAuth store rejects a wrong encryption key or tampering", () => {
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("clearing the one-time callback state preserves discovery for refresh", () => {
+  const dir = mkdtempSync(join(tmpdir(), "warka-oauth-"));
+  const filePath = join(dir, "oauth.enc");
+  try {
+    const store = new EncryptedJsonStore({ filePath, secret: "test-encryption-secret-at-least-32-bytes" });
+    const provider = new MetricoolOAuthProvider(store, { redirectUrl: "https://warka.example/callback" });
+    provider.saveDiscoveryState({ issuer: "https://auth.example" });
+    provider.state();
+    provider.saveCodeVerifier("temporary-verifier");
+    provider.clearAuthorizationState();
+    assert.equal(provider.store.data.state, null);
+    assert.equal(provider.store.data.verifier, null);
+    assert.equal(provider.discoveryState().issuer, "https://auth.example");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
