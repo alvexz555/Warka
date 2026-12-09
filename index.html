@@ -23,7 +23,7 @@
 <button data-page="integrations"><span class="ico">⛓</span>Integrações</button>
 <button data-page="settings"><span class="ico">⚙</span>Configurações</button>
 </nav></div>
-<div class="side-bottom"><b>WARKA · PREVIEW 0.1</b>Uma operação A.RISE.</div></aside>
+<div class="side-bottom"><b>WARKA · OPERATIONS 1.0</b>Uma operação A.RISE.</div></aside>
 <main class="main"><header class="topbar"><div style="display:flex;align-items:center;gap:13px"><button class="icon-btn mobile-menu" id="menu">☰</button><div class="crumb">A.RISE <span style="color:#ccc">/</span> <b id="crumb">Visão geral</b></div></div><div class="top-actions"><div class="status"><i class="dot"></i> Ambiente de demonstração</div><button class="icon-btn" title="Notificações">♧</button><div class="profile">A</div></div></header>
 <div class="content">
 <section class="page active" id="overview"><div class="page-head"><div><div class="eyebrow">QUARTA-FEIRA · CENTRAL DE COMANDO</div><h1>Bom dia. Vamos colocar a operação em movimento.</h1><p>Acompanhe os sistemas, conteúdos e automações da A.RISE em um só lugar.</p></div><button class="primary" onclick="navigate('integrations')">＋ Configurar integrações</button></div>
@@ -51,7 +51,7 @@
 <section class="page" id="automations"><div class="page-head"><div><div class="eyebrow">ORQUESTRAÇÃO</div><h1>Automações</h1><p>O n8n coordena os fluxos entre os serviços conectados.</p></div><button class="secondary" onclick="navigate('integrations')">Configurar n8n</button></div><div class="panel"><div class="panel-head"><h3>Fluxos de trabalho</h3><span class="tag warn">n8n não conectado</span></div><div class="empty-note">Configure a URL do n8n para visualizar e acompanhar os fluxos.</div></div></section>
 <section class="page" id="analytics"><div class="page-head"><div><div class="eyebrow">DESEMPENHO</div><h1>Analytics</h1><p>Indicadores de alcance, retenção e desempenho dos canais.</p></div></div><div class="panel"><div class="panel-head"><h3>Visão consolidada</h3><span class="tag warn">Sem dados</span></div><div class="empty-note">Os dados serão carregados pelo Metricool MCP após a conexão.</div></div></section>
 <section class="page" id="integrations"><div class="page-head"><div><div class="eyebrow">CONEXÕES DO ECOSSISTEMA</div><h1>Integrações</h1><p>Conecte os serviços que alimentam a operação Warka.</p></div></div><div class="cards-3">
-<div class="panel feature"><div class="bigicon">M</div><h3>Metricool via MCP</h3><p>Servidor oficial, descoberta de ferramentas e consulta de marcas.</p><div class="connect-status" id="metricool-status">Backend ainda não verificado.</div><label class="field-label" for="warka-api-base">Endereço do backend Warka</label><input class="connect-input" id="warka-api-base" type="url" placeholder="https://seu-backend.example.com"><label class="field-label" for="warka-admin-token">Token administrativo Warka</label><input class="connect-input" id="warka-admin-token" type="password" placeholder="WARKA_ADMIN_TOKEN"><div class="connect-actions"><button class="secondary" type="button" onclick="testMetricool()">Testar conexão</button><button class="secondary" type="button" onclick="loadMetricoolBrands()">Carregar marcas</button></div><pre class="connect-output" id="metricool-output">A chave Metricool fica no servidor. Não cole a chave aqui.</pre></div>
+<div class="panel feature"><div class="bigicon">M</div><h3>Metricool via MCP</h3><p>Servidor oficial, descoberta de ferramentas e consulta de marcas.</p><div class="connect-status" id="metricool-status">OAuth Metricool não autorizado.</div><label class="field-label" for="warka-api-base">Endereço HTTPS do backend Warka</label><input class="connect-input" id="warka-api-base" type="url" placeholder="https://seu-backend.example.com"><label class="field-label" for="warka-admin-token">Token administrativo Warka</label><input class="connect-input" id="warka-admin-token" type="password" placeholder="WARKA_ADMIN_TOKEN"><div class="connect-actions"><button class="primary" type="button" onclick="connectMetricool()">Conectar Metricool</button><button class="secondary" type="button" onclick="testMetricool()">Testar conexão</button><button class="secondary" type="button" onclick="loadMetricoolBrands()">Carregar marcas</button><button class="secondary" type="button" onclick="disconnectMetricool()">Desconectar</button></div><pre class="connect-output" id="metricool-output">A chave Metricool fica no servidor. Não cole a chave aqui.</pre></div>
 <div class="panel feature"><div class="bigicon">n8</div><h3>n8n</h3><p>Orquestração de tarefas, gatilhos e rotinas automáticas.</p><span class="tag warn">Não configurado</span></div>
 <div class="panel feature"><div class="bigicon">✳</div><h3>Gemini API</h3><p>Geração e análise de conteúdo pela API do Google AI Studio.</p><span class="tag warn">Não configurado</span></div>
 <div class="panel feature"><div class="bigicon">F</div><h3>FFmpeg</h3><p>Motor local para edição e processamento de mídia.</p><span class="tag">Não instalado</span></div>
@@ -64,8 +64,65 @@ const labels={overview:'Visão geral',content:'Conteúdo',studio:'Estúdio de ed
 function navigate(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.id===id));document.querySelectorAll('.nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===id));document.getElementById('crumb').textContent=labels[id]||'Warka';document.getElementById('sidebar').classList.remove('open');window.scrollTo({top:0,behavior:'smooth'});}
 document.querySelectorAll('.nav button').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.page)));
 document.getElementById('menu').addEventListener('click',()=>document.getElementById('sidebar').classList.toggle('open'));
-async function metricoolRequest(path){const token=document.getElementById('warka-admin-token').value.trim()||sessionStorage.getItem('warka-admin-token')||'';if(!token)throw new Error('Informe o token administrativo Warka.');sessionStorage.setItem('warka-admin-token',token);const base=(document.getElementById('warka-api-base').value.trim()||sessionStorage.getItem('warka-api-base')||'').replace(/\/$/,'');sessionStorage.setItem('warka-api-base',base);const response=await fetch(base+path,{headers:{'Authorization':'Bearer '+token}});const data=await response.json();if(!response.ok)throw new Error(data.error||'Falha na solicitação.');return data;}
-async function testMetricool(){const status=document.getElementById('metricool-status'),out=document.getElementById('metricool-output');status.textContent='Testando conexão…';try{const data=await metricoolRequest('/api/metricool/status');status.textContent='Conectado · '+data.toolCount+' ferramentas MCP.';out.textContent=data.tools.map(t=>t.name+' · '+t.description).join('\\n');}catch(e){status.textContent='Não conectado';out.textContent=e.message;}}
-async function loadMetricoolBrands(){const out=document.getElementById('metricool-output');out.textContent='Carregando marcas…';try{const data=await metricoolRequest('/api/metricool/brands');out.textContent=JSON.stringify(data.result,null,2);}catch(e){out.textContent=e.message;}}
-document.getElementById('warka-api-base')?.addEventListener('change',e=>sessionStorage.setItem('warka-api-base',e.target.value.trim()));\ndocument.getElementById('warka-admin-token')?.addEventListener('change',e=>sessionStorage.setItem('warka-admin-token',e.target.value.trim()));
+
+const apiBaseInput=document.getElementById('warka-api-base');
+const adminTokenInput=document.getElementById('warka-admin-token');
+apiBaseInput.value=sessionStorage.getItem('warka-api-base')||'';
+adminTokenInput.value=sessionStorage.getItem('warka-admin-token')||'';
+
+function backendBase(){
+  const base=(apiBaseInput.value.trim()||sessionStorage.getItem('warka-api-base')||'').replace(/\/$/,'');
+  if(!base)throw new Error('Informe o endereço HTTPS do backend Warka.');
+  if(!/^https:\/\//i.test(base))throw new Error('O backend precisa usar HTTPS.');
+  sessionStorage.setItem('warka-api-base',base);
+  return base;
+}
+function adminHeaders(){
+  const token=adminTokenInput.value.trim()||sessionStorage.getItem('warka-admin-token')||'';
+  if(!token)throw new Error('Informe o token administrativo Warka.');
+  sessionStorage.setItem('warka-admin-token',token);
+  return {'Authorization':'Bearer '+token,'Content-Type':'application/json'};
+}
+async function metricoolRequest(path,options={}){
+  const response=await fetch(backendBase()+path,{...options,headers:{...adminHeaders(),...(options.headers||{})}});
+  const data=await response.json();
+  if(!response.ok)throw new Error(data.error||'Falha na solicitação.');
+  return data;
+}
+async function connectMetricool(){
+  const status=document.getElementById('metricool-status'),out=document.getElementById('metricool-output');
+  status.textContent='Iniciando autorização segura…';out.textContent='Aguardando resposta do backend.';
+  try{
+    const data=await metricoolRequest('/api/metricool/oauth/start',{method:'POST'});
+    if(data.authorizationUrl){out.textContent='Redirecionando para o login oficial do Metricool…';window.location.assign(data.authorizationUrl);return;}
+    if(data.connected){status.textContent='Conectado · '+data.toolCount+' ferramentas MCP.';out.textContent='Autorização já ativa.';return;}
+    throw new Error('O backend não retornou uma URL de autorização.');
+  }catch(error){status.textContent='Não conectado';out.textContent=error.message;}
+}
+async function testMetricool(){
+  const status=document.getElementById('metricool-status'),out=document.getElementById('metricool-output');
+  status.textContent='Testando conexão…';
+  try{const data=await metricoolRequest('/api/metricool/status');status.textContent='Conectado · '+data.toolCount+' ferramentas MCP.';out.textContent=data.tools.map(t=>t.name+' · '+t.description).join('\n');}
+  catch(error){status.textContent='Não conectado';out.textContent=error.message;}
+}
+async function loadMetricoolBrands(){
+  const out=document.getElementById('metricool-output');out.textContent='Carregando marcas…';
+  try{const data=await metricoolRequest('/api/metricool/brands');out.textContent=JSON.stringify(data.result,null,2);}
+  catch(error){out.textContent=error.message;}
+}
+async function disconnectMetricool(){
+  const status=document.getElementById('metricool-status'),out=document.getElementById('metricool-output');
+  try{const data=await metricoolRequest('/api/metricool/oauth/disconnect',{method:'POST'});status.textContent='Desconectado';out.textContent=data.message; }
+  catch(error){out.textContent=error.message;}
+}
+apiBaseInput.addEventListener('change',()=>sessionStorage.setItem('warka-api-base',apiBaseInput.value.trim()));
+adminTokenInput.addEventListener('change',()=>sessionStorage.setItem('warka-admin-token',adminTokenInput.value.trim()));
+
+const oauthResult=new URLSearchParams(window.location.search).get('metricool');
+if(oauthResult){
+  const status=document.getElementById('metricool-status');
+  status.textContent=oauthResult==='connected'?'Autorização concluída. Validando MCP…':'A autorização não foi concluída.';
+  if(oauthResult==='connected'&&adminTokenInput.value){testMetricool();}
+  const cleanUrl=new URL(window.location.href);cleanUrl.searchParams.delete('metricool');window.history.replaceState({},'',cleanUrl);
+}
 </script></body></html>
