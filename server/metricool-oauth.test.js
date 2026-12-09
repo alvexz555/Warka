@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { EncryptedJsonStore, MetricoolOAuthProvider } from "./metricool-oauth.js";
+import { EncryptedJsonStore, EncryptedPostgresStore, MetricoolOAuthProvider } from "./metricool-oauth.js";
 
 test("OAuth credentials persist encrypted and can be reopened", () => {
   const dir = mkdtempSync(join(tmpdir(), "warka-oauth-"));
@@ -71,4 +71,23 @@ test("clearing the one-time callback state preserves discovery for refresh", () 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("PostgreSQL store persists only an encrypted OAuth envelope", async () => {
+  let savedEnvelope;
+  const fakePool = {
+    async query(_sql, params) {
+      savedEnvelope = params?.[0] || savedEnvelope;
+      return { rows: [] };
+    }
+  };
+  const secret = "postgres-test-encryption-secret-32-bytes";
+  const store = new EncryptedPostgresStore(fakePool, secret);
+  store.data.tokens = { access_token: "database-secret-token" };
+  await store.save();
+  assert.equal(typeof savedEnvelope, "string");
+  assert.equal(savedEnvelope.includes("database-secret-token"), false);
+  const reopened = new EncryptedPostgresStore(fakePool, secret);
+  assert.equal(reopened.decrypt(savedEnvelope).tokens.access_token, "database-secret-token");
+  assert.throws(() => new EncryptedPostgresStore(fakePool, "wrong-postgres-secret-32-bytes!").decrypt(savedEnvelope));
 });
