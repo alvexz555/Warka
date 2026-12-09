@@ -74,20 +74,33 @@ test("clearing the one-time callback state preserves discovery for refresh", asy
 });
 
 test("PostgreSQL store persists only an encrypted OAuth envelope", async () => {
-  let savedEnvelope;
+  const database = { envelope: null };
   const fakePool = {
-    async query(_sql, params) {
-      savedEnvelope = params?.[0] || savedEnvelope;
-      return { rows: [] };
+    async connect() {
+      return {
+        async query(sql, params = []) {
+          const normalized = sql.trim().toUpperCase();
+          if (normalized.startsWith("SELECT ENVELOPE")) {
+            return { rows: database.envelope ? [{ envelope: database.envelope }] : [] };
+          }
+          if (normalized.startsWith("INSERT INTO WARKA_OAUTH_STATE")) {
+            database.envelope = params[0];
+            return { rows: [] };
+          }
+          return { rows: [] };
+        },
+        release() {}
+      };
     }
   };
   const secret = "postgres-test-encryption-secret-32-bytes";
   const store = new EncryptedPostgresStore(fakePool, secret);
-  store.data.tokens = { access_token: "database-secret-token" };
-  await store.save();
-  assert.equal(typeof savedEnvelope, "string");
-  assert.equal(savedEnvelope.includes("database-secret-token"), false);
+  await store.update(data => {
+    data.tokens = { access_token: "database-secret-token" };
+  });
+  assert.equal(typeof database.envelope, "string");
+  assert.equal(database.envelope.includes("database-secret-token"), false);
   const reopened = new EncryptedPostgresStore(fakePool, secret);
-  assert.equal(reopened.decrypt(savedEnvelope).tokens.access_token, "database-secret-token");
-  assert.throws(() => new EncryptedPostgresStore(fakePool, "wrong-postgres-secret-32-bytes!").decrypt(savedEnvelope));
+  assert.equal(reopened.decrypt(database.envelope).tokens.access_token, "database-secret-token");
+  assert.throws(() => new EncryptedPostgresStore(fakePool, "wrong-postgres-secret-32-bytes!").decrypt(database.envelope));
 });
