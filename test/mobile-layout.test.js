@@ -1,0 +1,71 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('..', import.meta.url));
+const chromium = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome']
+  .find(existsSync);
+
+test('Integrações não estouram viewport mobile com textos extensos', { skip: !chromium && 'Chromium não está instalado' }, () => {
+  const css = readFileSync(join(root, 'warka.css'), 'utf8');
+  assert.ok(css, 'CSS deve existir');
+
+  const dir = mkdtempSync(join(tmpdir(), 'warka-mobile-'));
+  const page = join(dir, 'mobile.html');
+  const html = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1"><style>${css}</style></head>
+    <body><main class="content"><section id="integrations" class="page active">
+      <div class="cards-3"><article class="panel feature">
+        <div class="connect-status" id="status"></div>
+        <label class="field-label" for="backend">Endereço do backend</label>
+        <input class="connect-input" id="backend" value="https://example.invalid">
+        <pre class="connect-output" id="output"></pre>
+      </article></div>
+      <div class="panel integrations"><div class="integration" id="row">
+        <div class="integration-logo">M</div><div class="integration-info"><b id="name"></b><small>Serviço de integração</small></div>
+        <span class="tag" id="badge"></span>
+      </div></div>
+    </section></main><script>
+      const repeat = (text, count) => text.repeat(count);
+      document.getElementById('status').textContent = repeat('status-sem-quebra-', 30);
+      document.getElementById('output').textContent = repeat('token_sem_quebra_', 200);
+      document.getElementById('name').textContent = repeat('integracao-sem-quebra-', 12);
+      document.getElementById('badge').textContent = repeat('estado-sem-quebra-', 12);
+      const ids = ['integrations','row','status','output','backend'];
+      const widths = Object.fromEntries(ids.map(id => {
+        const el = document.getElementById(id);
+        return [id, {clientWidth: el.clientWidth, scrollWidth: el.scrollWidth}];
+      }));
+      document.body.insertAdjacentHTML('beforeend', '<pre id="layout-result">' + JSON.stringify({
+        viewport: innerWidth, documentWidth: document.documentElement.scrollWidth,
+        widths, outputLength: document.getElementById('output').textContent.length
+      }) + '</pre>');
+    </script></body></html>`;
+
+  try {
+    writeFileSync(page, html);
+    const result = spawnSync(chromium, [
+      '--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+      '--hide-scrollbars', '--window-size=500,900', '--virtual-time-budget=1000',
+      '--dump-dom', `file://${page}`
+    ], { encoding: 'utf8', timeout: 30000 });
+    assert.equal(result.status, 0, result.stderr || 'Chromium failed');
+    const json = [...result.stdout.matchAll(/<pre id="layout-result">([^<]+)<\/pre>/g)].at(-1)?.[1];
+    assert.ok(json, 'layout measurements should be emitted by the page');
+    const measurements = JSON.parse(json);
+    assert.ok(measurements.viewport <= 500, `expected a narrow mobile viewport, got ${measurements.viewport}px`);
+    assert.ok(measurements.documentWidth <= measurements.viewport,
+      `document overflows horizontally: ${measurements.documentWidth}px > ${measurements.viewport}px`);
+    for (const id of ['integrations', 'row', 'status', 'output', 'backend']) {
+      assert.ok(measurements.widths[id].scrollWidth <= measurements.widths[id].clientWidth,
+        `${id} overflows: ${JSON.stringify(measurements.widths[id])}`);
+    }
+    assert.equal(measurements.outputLength, 3400, 'long output text remains present');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
