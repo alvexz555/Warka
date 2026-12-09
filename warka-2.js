@@ -1,7 +1,13 @@
 
 function setScheduledNote(message,state='info'){
   const note=document.getElementById('metricool-content-note');if(note)note.textContent=message;
-  const badge=document.getElementById('metricool-content-badge');if(badge){badge.textContent=state==='loading'?'Carregando…':state==='error'?'Falha':state==='ready'?'Atualizado':'Aguardando';badge.className='tag '+(state==='ready'?'good':state==='error'?'warn':'');}
+  const labels={loading:'Consultando…',error:'Falha',ready:'Agendamentos carregados',brandsLoading:'Carregando marcas…',brandsReady:'Marcas carregadas',brandsEmpty:'Sem marcas',brandsError:'Falha ao carregar marcas'};
+  const badge=document.getElementById('metricool-content-badge');
+  if(badge){badge.textContent=labels[state]||'Aguardando';badge.className='tag '+(['ready','brandsReady'].includes(state)?'good':['error','brandsError','brandsEmpty'].includes(state)?'warn':'');}
+}
+function setScheduledListMessage(rootId,message){
+  const root=document.getElementById(rootId);if(!root)return;
+  root.replaceChildren();const note=document.createElement('p');note.className='empty-note';note.textContent=message;root.appendChild(note);
 }
 function defaultMonthRange(timezone){
   const now=new Date();
@@ -17,12 +23,18 @@ function selectScheduledBrand(brandId){
   const brand=metricoolBrands.find(item=>String(getBrandBlogId(item))===String(brandId));
   const tzInput=document.getElementById('scheduled-timezone');if(!brand||!tzInput)return;
   const zone=getBrandTimezone(brand);tzInput.value=zone;
-  const range=defaultMonthRange(zone||Intl.DateTimeFormat().resolvedOptions().timeZone);
-  document.getElementById('scheduled-start').value=range.start;document.getElementById('scheduled-end').value=range.end;
-  setScheduledNote(zone?'Fuso horário obtido dos dados desta marca. Revise o período e atualize para consultar.':'Esta marca não informou fuso horário. Selecione um identificador IANA válido antes de consultar.');
-  updateScheduledPeriod();resetScheduledCount();
+  if(zone){const range=defaultMonthRange(zone);document.getElementById('scheduled-start').value=range.start;document.getElementById('scheduled-end').value=range.end;}
+  else{document.getElementById('scheduled-start').value='';document.getElementById('scheduled-end').value='';}
+  if(typeof scheduledRequestId==='number')scheduledRequestId++;
+  setScheduledNote(zone?'Fuso horário carregado dos dados desta marca. Revise o período e consulte os agendamentos.':'Esta marca não informou fuso horário. Datas não foram sugeridas; selecione um fuso IANA antes de consultar.');
+  updateScheduledPeriod();resetScheduledCount('Consulte os agendamentos desta marca para ver a lista.');
 }
-function resetScheduledCount(){const count=document.getElementById('scheduled-overview-count');if(count)count.textContent='—';const period=document.getElementById('scheduled-overview-period');if(period)period.textContent='Aguardando consulta do período';}
+function resetScheduledCount(message='Aguardando consulta do período'){
+  const count=document.getElementById('scheduled-overview-count');if(count)count.textContent='—';
+  const period=document.getElementById('scheduled-overview-period');if(period)period.textContent=message;
+  setScheduledListMessage('scheduled-list',message);
+  setScheduledListMessage('scheduled-overview-list',message);
+}
 function extractScheduledPosts(payload){
   if(payload&&typeof payload==='object'&&payload.isError===true)return {ok:false,error:'O Metricool MCP informou falha na consulta.'};
   let value=payload;
