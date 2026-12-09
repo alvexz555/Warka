@@ -9,7 +9,7 @@ Backend Node 20+ que conecta ao endpoint oficial https://ai.metricool.com/mcp po
 2. Defina METRICOOL_API_KEY e um valor forte para WARKA_ADMIN_TOKEN.
 3. Execute npm install e npm start.
 4. Hospede o backend Node com HTTPS e encaminhe /api para ele. GitHub Pages hospeda somente a interface estática.
-5. Na página Integrações, informe o token administrativo e teste.
+5. Defina WARKA_ALLOWED_ORIGIN com a origem exata do frontend se estiver em outro domínio.\n6. Na página Integrações, informe o endereço do backend e o token administrativo e teste.
 
 A chave da API fica em Configurações da conta > API. A documentação Metricool informa que a API programática está disponível nos planos Advanced e Custom. O MCP também oferece OAuth e funciona em todos os planos; o fluxo OAuth remoto ainda precisa ser implementado caso a conta não tenha acesso à chave.
 

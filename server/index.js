@@ -2,12 +2,14 @@ import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
 import rateLimit from "express-rate-limit";
+import cors from "cors";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 const app=express(), port=Number(process.env.PORT||8787);
 const url=process.env.METRICOOL_MCP_URL||"https://ai.metricool.com/mcp";
 const key=process.env.METRICOOL_API_KEY||"", admin=process.env.WARKA_ADMIN_TOKEN||"";
 app.disable("x-powered-by"); app.use(helmet({contentSecurityPolicy:false})); app.use(express.json({limit:"1mb"}));
+app.use(cors({ origin: process.env.WARKA_ALLOWED_ORIGIN || false }));
 app.use("/api/",rateLimit({windowMs:60000,limit:90}));
 function auth(req,res,next){const token=(req.headers.authorization||"").replace(/^Bearer\s+/i,"");if(!admin)return res.status(503).json({error:"WARKA_ADMIN_TOKEN não configurado."});if(token!==admin)return res.status(401).json({error:"Não autorizado."});next();}
 async function metricool(fn){if(!key)throw Object.assign(new Error("Configure METRICOOL_API_KEY no backend."),{status:503});const c=new Client({name:"warka-operations",version:"0.2.0"});const t=new StreamableHTTPClientTransport(new URL(url),{requestInit:{headers:{"X-Mc-Auth":key}}});try{await c.connect(t);return await fn(c);}finally{try{await c.close();}catch{}try{await t.close();}catch{}}}
