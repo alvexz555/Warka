@@ -152,12 +152,6 @@ export class EncryptedPostgresStore {
     }
   }
 
-  // Kept for compatibility. OAuth provider writes use update() to avoid stale snapshots.
-  async save() {
-    return this.update(latest => {
-      Object.assign(latest, this.data);
-    });
-  }
 }
 
 export class MetricoolOAuthProvider {
