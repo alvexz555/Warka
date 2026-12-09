@@ -7,6 +7,10 @@ import {
 } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync, chmodSync } from "node:fs";
 import { dirname, resolve } from "node:path";
+import pg from "pg";
+
+const { Pool } = pg;
+let sharedPool;
 
 const EMPTY_STATE = () => ({
   version: 1,
@@ -69,6 +73,53 @@ export class EncryptedJsonStore {
   }
 }
 
+export class EncryptedPostgresStore {
+  static async create({ connectionString, secret }) {
+    if (!secret || Buffer.byteLength(secret) < 32) throw new Error("WARKA_ENCRYPTION_KEY precisa ter pelo menos 32 bytes.");
+    if (!connectionString) throw new Error("DATABASE_URL não configurado.");
+    if (!sharedPool) sharedPool = new Pool({ connectionString, max: 3, idleTimeoutMillis: 30_000 });
+    const store = new EncryptedPostgresStore(sharedPool, secret);
+    await store.pool.query(`
+      CREATE TABLE IF NOT EXISTS warka_oauth_state (
+        id SMALLINT PRIMARY KEY CHECK (id = 1),
+        envelope TEXT NOT NULL,
+        updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+    const result = await store.pool.query("SELECT envelope FROM warka_oauth_state WHERE id = 1");
+    store.data = result.rows[0] ? store.decrypt(result.rows[0].envelope) : EMPTY_STATE();
+    return store;
+  }
+  constructor(pool, secret) {
+    this.pool = pool;
+    this.key = createHash("sha256").update(secret, "utf8").digest();
+    this.data = EMPTY_STATE();
+  }
+  encrypt() {
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", this.key, iv);
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify(this.data), "utf8"), cipher.final()]);
+    return JSON.stringify({ version: 1, iv: iv.toString("base64"), tag: cipher.getAuthTag().toString("base64"), data: encrypted.toString("base64") });
+  }
+  decrypt(raw) {
+    const envelope = JSON.parse(raw);
+    if (envelope.version !== 1) throw new Error("Versão do armazenamento OAuth incompatível.");
+    const decipher = createDecipheriv("aes-256-gcm", this.key, Buffer.from(envelope.iv, "base64"));
+    decipher.setAuthTag(Buffer.from(envelope.tag, "base64"));
+    const plain = Buffer.concat([decipher.update(Buffer.from(envelope.data, "base64")), decipher.final()]);
+    const parsed = JSON.parse(plain.toString("utf8"));
+    if (parsed.version !== 1 || typeof parsed.clients !== "object") throw new Error("Armazenamento OAuth inválido.");
+    return parsed;
+  }
+  async save() {
+    await this.pool.query(
+      `INSERT INTO warka_oauth_state (id, envelope, updated_at) VALUES (1, $1, NOW())
+       ON CONFLICT (id) DO UPDATE SET envelope = EXCLUDED.envelope, updated_at = NOW()`,
+      [this.encrypt()]
+    );
+  }
+}
+
 export class MetricoolOAuthProvider {
   constructor(store, { redirectUrl, clientName = "Warka A.RISE" }) {
     this.store = store;
@@ -84,37 +135,37 @@ export class MetricoolOAuthProvider {
     this.authorizationUrl = null;
   }
 
-  clientInformation(ctx) {
+  async clientInformation(ctx) {
     return ctx?.issuer ? this.store.data.clients[ctx.issuer] : undefined;
   }
 
-  saveClientInformation(info, ctx) {
+  async saveClientInformation(info, ctx) {
     if (!ctx?.issuer) throw new Error("O emissor OAuth não foi informado.");
     this.store.data.clients[ctx.issuer] = info;
-    this.store.save();
+    await this.store.save();
   }
 
-  tokens() {
+  async tokens() {
     return this.store.data.tokens || undefined;
   }
 
-  saveTokens(tokens) {
+  async saveTokens(tokens) {
     this.store.data.tokens = tokens;
     this.store.save();
   }
 
-  state() {
+  async state() {
     this.store.data.state = randomUUID();
     this.store.save();
     return this.store.data.state;
   }
 
-  saveDiscoveryState(discovery) {
+  async saveDiscoveryState(discovery) {
     this.store.data.discovery = discovery;
     this.store.save();
   }
 
-  discoveryState() {
+  async discoveryState() {
     return this.store.data.discovery || undefined;
   }
 
@@ -122,24 +173,24 @@ export class MetricoolOAuthProvider {
     this.authorizationUrl = url.toString();
   }
 
-  saveCodeVerifier(verifier) {
+  async saveCodeVerifier(verifier) {
     this.store.data.verifier = verifier;
     this.store.save();
   }
 
-  codeVerifier() {
+  async codeVerifier() {
     if (!this.store.data.verifier) throw new Error("Verificador PKCE ausente.");
     return this.store.data.verifier;
   }
 
-  clearAuthorizationState() {
+  async clearAuthorizationState() {
     // Keep authorization-server discovery metadata for future token refreshes.
     this.store.data.state = null;
     this.store.data.verifier = null;
     this.store.save();
   }
 
-  disconnect() {
+  async disconnect() {
     this.store.data.tokens = null;
     this.store.data.clients = {};
     this.store.data.state = null;
@@ -149,12 +200,14 @@ export class MetricoolOAuthProvider {
   }
 }
 
-export function createMetricoolOAuthProvider() {
+export async function createMetricoolOAuthProvider() {
   const dataDir = resolve(process.env.DATA_DIR || "./data");
-  const store = new EncryptedJsonStore({
-    filePath: resolve(dataDir, "metricool-oauth.enc"),
-    secret: process.env.WARKA_ENCRYPTION_KEY
-  });
+  const store = process.env.DATABASE_URL
+    ? await EncryptedPostgresStore.create({ connectionString: process.env.DATABASE_URL, secret: process.env.WARKA_ENCRYPTION_KEY })
+    : new EncryptedJsonStore({
+        filePath: resolve(dataDir, "metricool-oauth.enc"),
+        secret: process.env.WARKA_ENCRYPTION_KEY
+      });
   const publicUrl = (process.env.WARKA_PUBLIC_URL || "").replace(/\/$/, "");
   let parsedPublicUrl;
   try {
