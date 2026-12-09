@@ -7,6 +7,7 @@ import { timingSafeEqual } from "node:crypto";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { createMetricoolOAuthProvider } from "./metricool-oauth.js";
+import { createMetricoolSessionManager } from "./metricool-session.js";
 import { evaluateOAuthFitness, describeOAuthErrorSafe } from "./oauth-fitness.js";
 import { extractMcpError, findBrandsTool, requiredToolArguments, hasOAuthCredentials } from "./metricool-tools.js";
 
@@ -77,6 +78,19 @@ async function connectMetricool(provider) {
   await pair.client.connect(pair.transport);
   return pair;
 }
+
+const metricoolSession = createMetricoolSessionManager({
+  connect: async () => {
+    const provider = await createMetricoolOAuthProvider();
+    const savedTokens = await provider.tokens();
+    if (!hasOAuthCredentials(savedTokens)) {
+      const error = new Error("Metricool ainda não autorizado. Use Conectar Metricool.");
+      error.name = "MetricoolAuthorizationRequiredError";
+      throw error;
+    }
+    return connectMetricool(provider);
+  }
+});
 
 function frontendRedirect(status) {
   const base = process.env.WARKA_FRONTEND_URL;
@@ -152,6 +166,7 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
       Object.entries(req.query).map(([key, value]) => [key, String(value)])
     ));
     await provider.clearAuthorizationState();
+    await metricoolSession.reset();
 
     stage = "mcp_reconnect";
     pair = await connectMetricool(provider);
@@ -194,6 +209,7 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
 app.post("/api/metricool/oauth/disconnect", requireAdmin, async (req, res) => {
   try {
     await (await createMetricoolOAuthProvider()).disconnect();
+    await metricoolSession.reset();
     res.json({ ok: true, connected: false, message: "Credenciais locais removidas. Se necessário, revogue também o acesso na sua conta Metricool." });
   } catch (error) {
     res.status(500).json({ error: error.message });
@@ -201,22 +217,17 @@ app.post("/api/metricool/oauth/disconnect", requireAdmin, async (req, res) => {
 });
 
 async function withMetricool(req, res, operation) {
-  let provider;
-  let pair;
   let mcpConnected = false;
   try {
-    provider = await createMetricoolOAuthProvider();
-    const savedTokens = await provider.tokens();
-    // A valid refresh token is sufficient: the MCP OAuth client can refresh an expired/missing access token.
-    if (!hasOAuthCredentials(savedTokens)) {
-      return res.status(409).json({ connected: false, error: "Metricool ainda não autorizado. Use Conectar Metricool." });
-    }
-    pair = await connectMetricool(provider);
+    const pair = await metricoolSession.get();
     mcpConnected = true;
     const result = await operation(pair.client);
     return res.json(result);
   } catch (error) {
     console.error("Metricool MCP request failed:", JSON.stringify(describeSafeError(error)));
+    if (error?.name === "MetricoolAuthorizationRequiredError") {
+      return res.status(409).json({ connected: false, error: error.message });
+    }
     if (error?.name === "MetricoolToolExecutionError") {
       return res.status(422).json({
         connected: true,
@@ -231,14 +242,12 @@ async function withMetricool(req, res, operation) {
       operationFailed: mcpConnected,
       error: mcpConnected
         ? "A conexão MCP foi estabelecida, mas a operação solicitada falhou."
-        : "Falha ao estabelecer comunicação com o Metricool MCP.",
-      diagnostic: describeSafeError(error)
+        : "Falha ao estabelecer ou recuperar a sessão Metricool MCP.",
+      diagnostic: {
+        ...describeSafeError(error),
+        session: metricoolSession.status()
+      }
     });
-  } finally {
-    if (pair) {
-      try { await pair.client.close(); } catch {}
-      try { await pair.transport.close(); } catch {}
-    }
   }
 }
 
