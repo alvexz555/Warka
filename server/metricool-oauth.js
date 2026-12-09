@@ -133,16 +133,19 @@ export class MetricoolOAuthProvider {
   }
 
   clearAuthorizationState() {
+    // Keep authorization-server discovery metadata for future token refreshes.
     this.store.data.state = null;
     this.store.data.verifier = null;
-    this.store.data.discovery = null;
     this.store.save();
   }
 
   disconnect() {
     this.store.data.tokens = null;
     this.store.data.clients = {};
-    this.clearAuthorizationState();
+    this.store.data.state = null;
+    this.store.data.verifier = null;
+    this.store.data.discovery = null;
+    this.store.save();
   }
 }
 
