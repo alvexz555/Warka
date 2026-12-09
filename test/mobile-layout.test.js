@@ -11,8 +11,8 @@ const chromium = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/go
   .find(existsSync);
 
 test('Integrações não estouram viewport mobile com textos extensos', { skip: !chromium && 'Chromium não está instalado' }, () => {
-  const css = readFileSync(join(root, 'index.html'), 'utf8').match(/<style>([\s\S]*?)<\/style>/)?.[1];
-  assert.ok(css, 'CSS inline de index.html deve existir');
+  const css = readFileSync(join(root, 'warka.css'), 'utf8');
+  assert.ok(css, 'CSS deve existir');
 
   const dir = mkdtempSync(join(tmpdir(), 'warka-mobile-'));
   const page = join(dir, 'mobile.html');
