@@ -93,7 +93,7 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
   let authTransport;
   let pair;
   try {
-    provider = createMetricoolOAuthProvider();
+    provider = await createMetricoolOAuthProvider();
     const expected = provider.store.data.state || "";
     const received = String(req.query.state || "");
     const a = Buffer.from(expected);
@@ -112,7 +112,7 @@ app.get("/api/metricool/oauth/callback", async (req, res) => {
     await authTransport.finishAuth(new URLSearchParams(
       Object.entries(req.query).map(([key, value]) => [key, String(value)])
     ));
-    provider.clearAuthorizationState();
+    await provider.clearAuthorizationState();
 
     pair = await connectMetricool(provider);
     const { tools = [] } = await pair.client.listTools();
@@ -150,8 +150,8 @@ async function withMetricool(req, res, operation) {
   let provider;
   let pair;
   try {
-    provider = createMetricoolOAuthProvider();
-    if (!provider.tokens()?.access_token) {
+    provider = await createMetricoolOAuthProvider();
+    if (!(await provider.tokens())?.access_token) {
       return res.status(409).json({ connected: false, error: "Metricool ainda não autorizado. Use Conectar Metricool." });
     }
     pair = await connectMetricool(provider);
@@ -199,4 +199,4 @@ app.post("/api/metricool/call", requireAdmin, (req, res) => {
   });
 });
 
-app.listen(port, () => console.log("Warka backend listening on port " + port));
+app.listen(port, "0.0.0.0", () => console.log("Warka backend listening on port " + port));
