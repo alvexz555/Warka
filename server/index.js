@@ -12,11 +12,17 @@ import { evaluateOAuthFitness, describeOAuthErrorSafe } from "./oauth-fitness.js
 import { callMetricoolTool, findBrandsTool, requiredToolArguments, hasOAuthCredentials } from "./metricool-tools.js";
 import { registerOAuthRoutes } from "./oauth-routes.js";
 import { registerScheduledPostsRoute } from "./metricool-scheduled-posts.js";
+import { createGeminiService } from "./gemini.js";
+import { registerGeminiRoutes } from "./gemini-routes.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
 const metricoolUrl = process.env.METRICOOL_MCP_URL || "https://ai.metricool.com/mcp";
 const adminToken = process.env.WARKA_ADMIN_TOKEN || "";
+const gemini = createGeminiService({
+  apiKey: process.env.GEMINI_API_KEY || "",
+  model: process.env.GEMINI_MODEL || "gemini-3.8-flash"
+});
 
 app.disable("x-powered-by");
 // Render terminates TLS at its proxy and forwards the original client address.
@@ -98,6 +104,7 @@ app.get("/api/admin/status", requireAdmin, (_, res) =>
 );
 
 registerOAuthRoutes({ app, requireAdmin, createMetricoolOAuthProvider, createClient, connectMetricool, frontendRedirect, metricoolUrl, metricoolSession, describeOAuthErrorSafe });
+registerGeminiRoutes({ app, requireAdmin, gemini });
 
 async function withMetricool(req, res, operation) {
   let mcpConnected = false;
