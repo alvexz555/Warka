@@ -18,7 +18,8 @@ const EMPTY_STATE = () => ({
   tokens: null,
   verifier: null,
   discovery: null,
-  state: null
+  state: null,
+  lastDiagnostic: null
 });
 
 export class EncryptedJsonStore {
