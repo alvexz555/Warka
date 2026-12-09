@@ -20,7 +20,9 @@ export function evaluateOAuthFitness({ env = process.env, store } = {}) {
   const hasClient = clients.length > 0;
   const hasState = isNonEmptyString(data.state);
   const hasVerifier = isNonEmptyString(data.verifier);
-  const hasTokens = isNonEmptyString(data.tokens?.access_token);
+  const hasAccessToken = isNonEmptyString(data.tokens?.access_token);
+  const hasRefreshToken = isNonEmptyString(data.tokens?.refresh_token);
+  const hasTokens = hasAccessToken || hasRefreshToken;
   const hasDiscovery = Boolean(data.discovery && typeof data.discovery === "object");
   const lastDiagnostic = data.lastDiagnostic && typeof data.lastDiagnostic === "object"
     ? data.lastDiagnostic
@@ -35,8 +37,8 @@ export function evaluateOAuthFitness({ env = process.env, store } = {}) {
       detail: !hasClient ? "Aguardando registro do cliente OAuth." : redirectMatch ? "Callback coincide com um redirect URI registrado." : "Callback atual não coincide com os redirect URIs salvos." },
     { id: "pkce_state", label: "Transação OAuth / PKCE", status: hasState && hasVerifier ? "pass" : hasState || hasVerifier ? "fail" : "idle",
       detail: hasState && hasVerifier ? "State e verificador PKCE presentes." : hasState || hasVerifier ? "State ou verificador PKCE ausente." : "Nenhuma autorização está pendente neste momento." },
-    { id: "tokens", label: "Token persistido", status: hasTokens ? "pass" : "pending",
-      detail: hasTokens ? "Access token encontrado no armazenamento (valor oculto)." : "Nenhum access token persistido." },
+    { id: "tokens", label: "Credenciais OAuth persistidas", status: hasTokens ? "pass" : "pending",
+      detail: hasAccessToken && hasRefreshToken ? "Access token e refresh token encontrados (valores ocultos)." : hasAccessToken ? "Somente access token encontrado (valor oculto)." : hasRefreshToken ? "Somente refresh token encontrado (valor oculto)." : "Nenhum access token ou refresh token persistido." },
     { id: "discovery", label: "Metadados OAuth", status: hasDiscovery ? "pass" : "pending",
       detail: hasDiscovery ? "Metadados de descoberta encontrados." : "Metadados de descoberta ainda não salvos." }
   ];
@@ -49,6 +51,13 @@ export function evaluateOAuthFitness({ env = process.env, store } = {}) {
     summary: { passed, failed, pending, total: checks.length },
     callbackUrl,
     storage: store?.constructor?.name || "unknown",
+    credentialState: {
+      hasAccessToken,
+      hasRefreshToken,
+      tokenType: isNonEmptyString(data.tokens?.token_type) ? data.tokens.token_type : null,
+      expiresAt: Number.isFinite(data.tokens?.expires_at) ? data.tokens.expires_at : null,
+      savedTokenKeys: data.tokens && typeof data.tokens === "object" ? Object.keys(data.tokens).filter(key => !/token|secret|authorization|code/i.test(key)) : []
+    },
     checks,
     lastAttempt: lastDiagnostic
   };
