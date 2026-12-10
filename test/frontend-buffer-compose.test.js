@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const source=readFileSync(new URL('../warka-buffer-compose.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit.js',import.meta.url),'utf8');
 const activeChannels={channels:[
-  {id:'ch-1',name:'Conta segura',displayName:'Canal <img src=x>',service:'instagram',type:'social',hasActiveMemberDevice:true,organizationId:'org-7'},
+  {id:'ch-1',name:'Conta segura',displayName:'Canal <img src=x>',service:'twitter',type:'profile',hasActiveMemberDevice:true,organizationId:'org-7'},
   {id:'ch-2',name:'Canal sem dispositivo',displayName:'Sem dispositivo',service:'facebook',type:'social',hasActiveMemberDevice:false,organizationId:'org-8'}
 ]};
 
@@ -44,7 +44,7 @@ test('renders Buffer channel values as text and marks channels without an active
   const result=await loadChannels(h);
   assert.equal(result.ready,1);
   const select=h.elements['buffer-compose-channel'];
-  assert.equal(select.children[1].textContent,'Canal <img src=x> · instagram');
+  assert.equal(select.children[1].textContent,'Canal <img src=x> · twitter');
   assert.equal(select.children[1].innerHTML,undefined);
   assert.equal(select.children[2].disabled,true);
   assert.equal(h.elements['buffer-compose-submit'].disabled,true);
@@ -83,11 +83,11 @@ test('converts local scheduled time to UTC and rejects past time',async()=>{
   h.elements['buffer-compose-text'].value='Agendar';
   h.elements['buffer-compose-mode'].value='customScheduled';
   h.elements['buffer-compose-datetime'].value='2030-05-02T14:30';
-  h.elements['buffer-compose-scheduling'].value='notification';
+  h.elements['buffer-compose-scheduling'].value='automatic';
   const built=h.api.bufferComposeBuildPayload(new Date('2030-05-02T14:00:00'));
   assert.equal(built.ok,true);
   assert.equal(built.payload.dueAt,new Date('2030-05-02T14:30').toISOString());
-  assert.equal(built.payload.schedulingType,'notification');
+  assert.equal(built.payload.schedulingType,'automatic');
   const past=h.api.bufferComposeBuildPayload(new Date('2030-05-02T15:00:00'));
   assert.equal(past.ok,false);
   assert.match(past.error,/futuros/);
