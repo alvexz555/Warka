@@ -1,0 +1,124 @@
+ompose-confirm'].checked,false);
+});
+
+test('converts local scheduled time to UTC and rejects past time',async()=>{
+  const h=createHarness();
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Agendar';
+  h.elements['buffer-compose-mode'].value='customScheduled';
+  h.elements['buffer-compose-datetime'].value='2030-05-02T14:30';
+  h.elements['buffer-compose-scheduling'].value='automatic';
+  const built=h.api.bufferComposeBuildPayload(new Date('2030-05-02T14:00:00'));
+  assert.equal(built.ok,true);
+  assert.equal(built.payload.dueAt,new Date('2030-05-02T14:30').toISOString());
+  assert.equal(built.payload.schedulingType,'automatic');
+  const past=h.api.bufferComposeBuildPayload(new Date('2030-05-02T15:00:00'));
+  assert.equal(past.ok,false);
+  assert.match(past.error,/futuros/);
+});
+
+test('shows uncertain connection failures without asking the user to retry',async()=>{
+  const h=createHarness(async()=>{throw new Error('socket closed');});
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Olá';
+  h.elements['buffer-compose-confirm'].checked=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.uncertain,true);
+  assert.match(h.elements['buffer-compose-status'].textContent,/resultado da solicitação é incerto/);
+  assert.match(h.elements['buffer-compose-status'].textContent,/não reenvie/);
+  assert.doesNotMatch(h.elements['buffer-compose-status'].textContent,/tente novamente/);
+});
+
+
+test('tracks the existing Buffer state and invalidates channels after disconnect',async()=>{
+  const h=createHarness();
+  await loadChannels(h);
+  assert.equal(h.elements['buffer-compose-submit'].disabled,true);
+  h.context.setBufferState('disconnected');
+  assert.equal(h.elements['buffer-compose-load-channels'].disabled,true);
+  assert.equal(h.elements['buffer-compose-channel'].children.length,1);
+  assert.equal((await h.api.loadBufferChannels()).ok,false);
+  assert.equal(h.calls.length,1);
+  h.context.setBufferState('connected');
+  assert.equal(h.elements['buffer-compose-load-channels'].disabled,false);
+  assert.equal(h.elements['buffer-compose-submit'].disabled,true);
+});
+
+test('timeout is surfaced as an uncertain result and never suggests resending',async()=>{
+  const h=createHarness();
+  await loadChannels(h);
+  h.context.bufferRequest=async(path,options)=>{
+    if(path==='/api/buffer/channels')return activeChannels;
+    return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(new Error('aborted'))));
+  };
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Olá';
+  h.elements['buffer-compose-confirm'].checked=true;
+  const pending=h.api.submitBufferCompose();
+  await new Promise(resolve=>setImmediate(resolve));
+  h.timers.at(-1)();
+  const result=await pending;
+  assert.equal(result.error,'timeout');
+  assert.match(h.elements['buffer-compose-status'].textContent,/tempo de espera terminou/);
+  assert.match(h.elements['buffer-compose-status'].textContent,/não reenvie/);
+  assert.doesNotMatch(h.elements['buffer-compose-status'].textContent,/tente novamente/);
+});
+
+
+test('HTTP 502 is treated as an indeterminate write, not a safe rejection',async()=>{
+  const h=createHarness(async()=>{const e=new Error('write_result_indeterminate');e.status=502;throw e;});
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Olá';
+  h.elements['buffer-compose-confirm'].checked=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.uncertain,true);
+  assert.match(h.elements['buffer-compose-status'].textContent,/não reenvie/);
+});
+
+test('HTTP 408 preserves the intent and blocks a second POST pending reconciliation',async()=>{
+  const storage=new Map();
+  const h=createHarness(async()=>{const e=new Error('request timeout');e.status=408;throw e;},storage);
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='Olá';h.elements['buffer-compose-confirm'].checked=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.uncertain,true);
+  assert.ok(JSON.parse(storage.get('warka-buffer-uncertain-intent-v1')).intentId);
+  h.elements['buffer-compose-confirm'].checked=true;
+  const next=await h.api.submitBufferCompose();
+  assert.equal(next.error,'reconciliation required');
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,1);
+});
+
+test('keeps the uncertain intent if local formatting fails after a valid response',async()=>{
+  const storage=new Map();
+  const h=createHarness(async()=>({post:{id:'post-11',text:'Olá',dueAt:'2030-05-02T14:30:00.000Z'}}),storage);
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='Olá';h.elements['buffer-compose-confirm'].checked=true;
+  h.context.Intl={DateTimeFormat:function(_locale,options){return {format(date){if(options?.dateStyle&&date.getUTCFullYear()>2027)throw new Error('format failed');return 'horário local';},resolvedOptions(){return {timeZone:'UTC'};}};}};
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.uncertain,true);
+  assert.equal(storage.has('warka-buffer-uncertain-intent-v1'),true);
+  assert.equal(h.elements['buffer-compose-reconcile'].hidden,false);
+  assert.match(h.elements['buffer-compose-status'].textContent,/resultado da solicitação é incerto/);
+  assert.equal(h.elements['buffer-compose-confirm'].checked,false);
+});
+
+test('queue accepts a successful post without an assigned time',async()=>{
+  const h=createHarness(async()=>({post:{id:'post-10',text:'Olá',dueAt:null}}));
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Olá';
+  h.elements['buffer-compose-confirm'].checked=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.ok,true);
+  assert.match(h.elements['buffer-compose-status'].textContent,/horário ainda não definido/);
+});
+
+test('uncertain intent survives reload and explicit reconciliation never resends or reuses it',async()=>{
+  const storage=new Map();
+  const h=createHarness(async()=>{throw new Error('socket closed');},storage);
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='segredo do post';h.elements['buffer-
