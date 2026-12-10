@@ -1,0 +1,92 @@
+nviará nem recriará nada.');
+      details.textContent=parts.join(' ');
+    }
+  }
+  if(button)button.disabled=!blocked||!checkbox?.checked||bufferComposeSubmitting;
+  if(checkbox)checkbox.disabled=bufferComposeSubmitting;
+}
+function bufferComposeRefreshIntentFromStorage(){
+  const result=bufferComposeReadUncertainIntent();
+  if(!result.ok){bufferComposeBlockedIntent=result.invalid?{invalidRecord:true}:{storageError:true};bufferComposeSetStatus(`${result.error} O envio permanece bloqueado por segurança.`);}
+  else if(!(bufferComposeSubmitting&&bufferComposeBlockedIntent))bufferComposeBlockedIntent=result.intent;
+  bufferComposeRenderReconciliation();bufferComposeUpdateControls();
+}
+function bufferComposeOnStorageChange(event){
+  const relevant=!event||event.key===null||event.key===BUFFER_UNCERTAIN_INTENT_KEY||event.key===BUFFER_COMPOSE_GENERATION_KEY;
+  if(!relevant)return;
+  const confirmation=bufferComposeElement('buffer-compose-confirm');if(confirmation)confirmation.checked=false;
+  bufferComposeConfirmedGeneration=null;
+  if(event?.key===BUFFER_UNCERTAIN_INTENT_KEY&&bufferComposeSubmitting&&bufferComposeBlockedIntent&&event?.newValue===null){
+    if(!bufferComposeStoreUncertainIntent(bufferComposeBlockedIntent))bufferComposeSetStatus('Outra aba alterou o bloqueio enquanto havia um envio em andamento e o armazenamento falhou. Não inicie novos envios.');
+    return;
+  }
+  if(event?.key===BUFFER_UNCERTAIN_INTENT_KEY||!event||event.key===null)bufferComposeRefreshIntentFromStorage();
+  else bufferComposeUpdateControls();
+}
+function bufferComposeObserveConfirmation(event){
+  const checkbox=bufferComposeElement('buffer-compose-confirm');
+  if(!checkbox?.checked){bufferComposeConfirmedGeneration=null;bufferComposeUpdateControls();return;}
+  const generation=bufferComposeReadGeneration();
+  if(!generation.ok){checkbox.checked=false;bufferComposeConfirmedGeneration=null;bufferComposeSetStatus(`${generation.error} A confirmação foi desmarcada; aguarde a inicialização segura e confirme novamente.`);bufferComposeUpdateControls();return;}
+  bufferComposeConfirmedGeneration=generation.nonce;
+  bufferComposeUpdateControls();
+}
+function bufferComposeRunWithLock(operation){
+  if(typeof navigator==='undefined'||!navigator.locks||typeof navigator.locks.request!=='function'){
+    bufferComposeSetStatus('Este navegador não oferece Web Locks. Por segurança, nenhum envio ou reconciliação foi iniciado. Use um navegador compatível.');
+    return Promise.resolve({ok:false,error:'web locks unavailable'});
+  }
+  let operationStarted=false;
+  let request;
+  try{
+    request=navigator.locks.request(BUFFER_COMPOSE_LOCK_NAME,{mode:'exclusive',ifAvailable:true},async lock=>{
+      if(!lock){bufferComposeSetStatus('Outra aba está processando uma operação do Buffer. Aguarde e confira o estado antes de tentar novamente.');return {ok:false,error:'lock unavailable'};}
+      operationStarted=true;
+      return operation();
+    });
+  }catch{
+    bufferComposeSetStatus('Não foi possível obter o bloqueio compartilhado do navegador. Nenhuma nova solicitação foi iniciada.');
+    return Promise.resolve({ok:false,error:'lock unavailable'});
+  }
+  return Promise.resolve(request).catch(()=>{
+    if(operationStarted){
+      if(bufferComposeBlockedIntent){
+        try{bufferComposeSetStatus('A operação falhou inesperadamente. O bloqueio de segurança foi mantido; confira manualmente no Buffer e reconcilie antes de qualquer novo envio.');}catch{}
+      }else{
+        try{bufferComposeSetStatus('A operação falhou inesperadamente. Nenhuma nova solicitação foi iniciada. Confira o estado antes de continuar.');}catch{}
+      }
+      return {ok:false,error:'operation failed'};
+    }
+    bufferComposeSetStatus('Não foi possível obter o bloqueio compartilhado do navegador. Nenhuma nova solicitação foi iniciada.');
+    return {ok:false,error:'lock unavailable'};
+  });
+}
+function bufferComposeReconcileIntent(){
+  const checkbox=bufferComposeElement('buffer-compose-reconcile-confirm');
+  if(bufferComposeSubmitting)return Promise.resolve({ok:false,error:'request in progress'});
+  if(!bufferComposeBlockedIntent)return Promise.resolve({ok:false,error:'No pending reconciliation'});
+  if(!checkbox?.checked){bufferComposeSetStatus('Marque a confirmação somente depois de verificar manualmente a tentativa no Buffer.');return Promise.resolve({ok:false,error:'reconciliation confirmation required'});}
+  checkbox.checked=false;
+  bufferComposeSubmitting=true;bufferComposeRenderReconciliation();bufferComposeUpdateControls();
+  return Promise.resolve(bufferComposeGenerationInitPromise).then(()=>bufferComposeRunWithLock(()=>{
+    const current=bufferComposeReadUncertainIntent();
+    if(!current.ok&&!current.invalid){
+      bufferComposeBlockedIntent={storageError:true};bufferComposeRenderReconciliation();bufferComposeUpdateControls();
+      bufferComposeSetStatus(`${current.error} O bloqueio foi mantido; nada foi enviado.`);return {ok:false,error:'storage unavailable'};
+    }
+    if(current.ok&&current.intent&&current.intent.intentId!==bufferComposeBlockedIntent?.intentId){
+      bufferComposeBlockedIntent=current.intent;bufferComposeRenderReconciliation();bufferComposeUpdateControls();
+      bufferComposeSetStatus('Há outra tentativa pendente em outra aba. Confira-a no Buffer antes de confirmar.');return {ok:false,error:'another intent pending'};
+    }
+    try{
+      // Keep a durable, explicit resolution marker instead of deleting the only record.
+      // This makes a failed verification recoverable after reload and never publishes.
+      const resolution={version:1,state:'reconciled',resolutionId:bufferComposeNewIntentId(),reconciledAt:new Date().toISOString()};
+      localStorage.setItem(BUFFER_UNCERTAIN_INTENT_KEY,JSON.stringify(resolution));
+      const verified=bufferComposeReadUncertainIntent();
+      if(!verified.ok||!verified.resolved||verified.resolutionId!==resolution.resolutionId){
+        bufferComposeBlockedIntent=verified.ok&&verified.intent?verified.intent:current.invalid?{invalidRecord:true}:bufferComposeBlockedIntent||{storageError:true};
+        bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus('Não foi possível verificar a recuperação. O registro durável foi preservado; nada foi enviado.');return {ok:false,error:'storage verification failed'};
+      }
+    }catch{
+      bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus('Falha ao salvar a reconciliação. O 
