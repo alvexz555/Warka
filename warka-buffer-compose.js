@@ -19,7 +19,8 @@ function bufferComposeTextOnlySupport(channel){
   const type=typeof channel?.type==='string'?channel.type.toLowerCase():'';
   const textOnlyServices=['twitter','mastodon','threads','bluesky','linkedin','substack'];
   if(textOnlyServices.includes(service)&&(type==='profile'||(service==='linkedin'&&type==='page')))return {supported:true,reason:''};
-  if(service==='instagram')return {supported:false,reason:'exige imagem/vídeo e tipo da publicação em metadados'};
+  if(service==='instagram'&&['profile','business'].includes(type))return {supported:true,reason:''};
+  if(service==='instagram')return {supported:false,reason:'tipo de conta Instagram não reconhecido'};
   if(service==='tiktok')return {supported:false,reason:'exige imagem ou vídeo'};
   if(service==='pinterest')return {supported:false,reason:'exige imagem e seleção do quadro em metadados'};
   if(service==='youtube')return {supported:false,reason:'exige vídeo, título e categoria'};
@@ -28,7 +29,38 @@ function bufferComposeTextOnlySupport(channel){
   return {supported:false,reason:'serviço ou tipo de canal não reconhecido para texto simples'};
 }
 function bufferComposeTextOnlyScheduleSupported(channel,schedulingType){
-  return bufferComposeTextOnlySupport(channel).supported&&schedulingType==='automatic';
+  if(!bufferComposeTextOnlySupport(channel).supported)return false;
+  if(channel?.service?.toLowerCase()==='instagram')return channel?.type?.toLowerCase()==='profile'?schedulingType==='notification':['automatic','notification'].includes(schedulingType);
+  return schedulingType==='automatic';
+}
+let bufferComposeMedia=null;
+let bufferComposeUploading=false;
+let bufferComposeMediaSequence=0;
+function bufferComposeHasMedia(channel){
+  return !!bufferComposeMedia&&bufferComposeMedia.channelId===String(channel?.id)&&bufferComposeMedia.organizationId===String(channel?.organizationId)&&bufferComposeMedia.file===bufferComposeElement('buffer-compose-media')?.files?.[0];
+}
+function bufferComposeClearMedia(){bufferComposeMedia=null;bufferComposeMediaSequence++;}
+async function uploadBufferComposeMedia(){
+  const channel=bufferComposeSelectedChannel(), file=bufferComposeElement('buffer-compose-media')?.files?.[0];
+  const status=bufferComposeElement('buffer-compose-media-status');
+  const message=s=>{if(status)status.textContent=s;};
+  if(bufferComposeUploading||!bufferComposeIsConnected()||channel?.service?.toLowerCase()!=='instagram'||!file)return;
+  const extension=(file.name.split('.').pop()||'').toLowerCase();
+  const kind=['jpg','jpeg','png'].includes(extension)?'image':extension==='mp4'?'video':null;
+  if(!kind||file.size<=0||file.size>(kind==='image'?10:50)*1024*1024){message('Escolha JPG/PNG de até 10 MB ou MP4 de até 50 MB.');return;}
+  bufferComposeClearMedia();const sequence=bufferComposeMediaSequence;
+  const confirmation=bufferComposeElement('buffer-compose-confirm');if(confirmation)confirmation.checked=false;
+  bufferComposeConfirmedGeneration=null;
+  bufferComposeUploading=true;bufferComposeUpdateControls();message('Enviando arquivo ao Buffer. Isso não cria uma publicação.');
+  try{
+    const filename=(kind==='image'?(extension==='png'?'imagem.png':'imagem.jpg'):'video.mp4');
+    const result=await bufferRequest('/api/buffer/assets',{method:'POST',headers:{'Content-Type':'application/octet-stream','X-Buffer-Organization-Id':String(channel.organizationId),'X-Buffer-Media-Kind':kind,'X-Buffer-Filename':filename},body:file});
+    if(sequence!==bufferComposeMediaSequence||bufferComposeSelectedChannel()!==channel||bufferComposeElement('buffer-compose-media')?.files?.[0]!==file)return;
+    if(!result?.asset||typeof result.asset.id!=='string'||!/^[A-Za-z0-9_-]{1,128}$/.test(result.asset.id)||result.asset.kind!==kind)throw new Error('invalid response');
+    bufferComposeMedia={id:result.asset.id,kind,channelId:String(channel.id),organizationId:String(channel.organizationId),file};
+    message('Arquivo enviado. Confira o texto e o horário antes de confirmar a publicação.');
+  }catch(error){message(error?.status===403?'Não foi possível enviar. Reconecte o Buffer para autorizar mídia e tente novamente.':'Não foi possível confirmar o envio do arquivo. Nenhuma publicação foi criada.');}
+  finally{bufferComposeUploading=false;bufferComposeUpdateControls();}
 }
 function bufferComposeUpdateControls(){
   const blocked=!!(typeof bufferComposeBlockedIntent!=='undefined'&&bufferComposeBlockedIntent);
@@ -37,6 +69,11 @@ function bufferComposeUpdateControls(){
   if(load)load.disabled=!connected||bufferComposeChannelsLoading||bufferComposeSubmitting;
   const select=bufferComposeElement('buffer-compose-channel');
   if(select)select.disabled=!connected||bufferComposeChannelsLoading||bufferComposeSubmitting||!bufferComposeChannelsLoaded;
+  const selectedMediaChannel=bufferComposeSelectedChannel();
+  const instagram=selectedMediaChannel?.service?.toLowerCase()==='instagram';
+  const mediaWrap=bufferComposeElement('buffer-compose-media-wrap');if(mediaWrap)mediaWrap.hidden=!instagram;
+  const mediaInput=bufferComposeElement('buffer-compose-media');if(mediaInput)mediaInput.disabled=!connected||bufferComposeUploading||bufferComposeSubmitting||blocked;
+  const upload=bufferComposeElement('buffer-compose-media-upload');if(upload)upload.disabled=!connected||!instagram||!mediaInput?.files?.[0]||bufferComposeUploading||bufferComposeSubmitting||blocked;
   const submit=bufferComposeElement('buffer-compose-submit');
   if(submit){
     const confirmed=!!bufferComposeElement('buffer-compose-confirm')?.checked;
@@ -45,7 +82,7 @@ function bufferComposeUpdateControls(){
     const schedulingType=bufferComposeElement('buffer-compose-scheduling')?.value;
     const notificationNeedsDevice=schedulingType==='notification'&&!selected?.hasActiveMemberDevice;
     const unsupportedSchedule=!!selected&&support.supported&&!bufferComposeTextOnlyScheduleSupported(selected,schedulingType);
-    submit.disabled=!connected||!bufferComposeChannelsLoaded||!selected||!support.supported||notificationNeedsDevice||unsupportedSchedule||bufferComposeSubmitting||blocked||!confirmed;
+    submit.disabled=!connected||!bufferComposeChannelsLoaded||!selected||!support.supported||notificationNeedsDevice||unsupportedSchedule||(instagram&&!bufferComposeHasMedia(selected))||bufferComposeUploading||bufferComposeSubmitting||blocked||!confirmed;
   }
   for(const id of ['buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-confirm']){
     const field=bufferComposeElement(id);if(field)field.disabled=!connected||bufferComposeSubmitting||blocked;

@@ -46,13 +46,17 @@ export function createBufferOperations({ graphQL, requireConfigured, clock }) {
   function validateCreateInput(input) {
     const invalid = () => oauthError("BufferInvalidInputError", "Dados de criação de post inválidos.");
     if (!input || typeof input !== "object" || Array.isArray(input)) throw invalid();
-    const allowed = new Set(["organizationId", "channelId", "text", "mode", "dueAt", "schedulingType"]);
+    const allowed = new Set(["organizationId", "channelId", "text", "mode", "dueAt", "schedulingType", "asset"]);
     if (Object.keys(input).some(key => !allowed.has(key))) throw invalid();
     const idValid = value => typeof value === "string" && value.trim().length > 0 && value.length <= 256;
     if (!idValid(input.organizationId) || !idValid(input.channelId) ||
         typeof input.text !== "string" || !input.text.trim() || input.text.length > 10_000 ||
         !["addToQueue", "customScheduled"].includes(input.mode) ||
         !["automatic", "notification"].includes(input.schedulingType)) throw invalid();
+    if (input.asset !== undefined && (!input.asset || typeof input.asset !== 'object' || Array.isArray(input.asset) ||
+      Object.keys(input.asset).some(key => !['id', 'kind'].includes(key)) ||
+      typeof input.asset.id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(input.asset.id) ||
+      !['image', 'video'].includes(input.asset.kind))) throw invalid();
     if (input.mode === "addToQueue") {
       if (Object.hasOwn(input, "dueAt")) throw invalid();
     } else {
@@ -112,7 +116,10 @@ export function createBufferOperations({ graphQL, requireConfigured, clock }) {
         typeof channel.hasActiveMemberDevice !== "boolean") {
       throw oauthError("BufferSchemaError", "Buffer retornou um canal incompleto.");
     }
-    const textOnlyReason = textOnlyChannelReason(channel);
+    const isInstagram = channel.service.toLowerCase() === 'instagram';
+    if (input.asset && (!isInstagram || !['profile', 'business'].includes(channel.type.toLowerCase()))) throw oauthError('BufferInvalidInputError', 'Mídia disponível apenas para contas Instagram compatíveis.');
+    if (isInstagram && !input.asset) throw oauthError('BufferInvalidInputError', 'Instagram exige uma imagem ou vídeo.');
+    const textOnlyReason = isInstagram && input.asset ? null : textOnlyChannelReason(channel);
     if (textOnlyReason) throw oauthError("BufferInvalidInputError", textOnlyReason);
     if (input.schedulingType === "notification" && !channel.hasActiveMemberDevice) {
       throw oauthError("BufferSchedulingUnsupportedError", "Agendamento por notificação exige um dispositivo ativo no Buffer.");
@@ -127,6 +134,10 @@ export function createBufferOperations({ graphQL, requireConfigured, clock }) {
       schedulingType: input.schedulingType,
       ...(input.mode === "customScheduled" ? { dueAt: input.dueAt } : {})
     };
+    if (isInstagram && input.asset) {
+      mutationInput.assets = [{ [input.asset.kind]: { id: input.asset.id } }];
+      mutationInput.metadata = { instagram: { type: input.asset.kind === 'video' ? 'reel' : 'post', shouldShareToFeed: true } };
+    }
     // One mutation attempt only. Network failures/timeouts can leave its result indeterminate.
     const result = await graphQL(CREATE_POST_MUTATION, { input: mutationInput }, { write: true });
     const action = result?.createPost;
