@@ -13,7 +13,25 @@ function bufferComposeSelectedChannel(){
   const index=Number(select?.value);
   return Number.isInteger(index)&&index>=0?bufferComposeChannels[index]||null:null;
 }
+// Mirrors Buffer's create_post minimums: this UI sends no assets or service metadata.
+function bufferComposeTextOnlySupport(channel){
+  const service=typeof channel?.service==='string'?channel.service.toLowerCase():'';
+  const type=typeof channel?.type==='string'?channel.type.toLowerCase():'';
+  const textOnlyServices=['twitter','mastodon','threads','bluesky','linkedin','substack'];
+  if(textOnlyServices.includes(service)&&(type==='profile'||(service==='linkedin'&&type==='page')))return {supported:true,reason:''};
+  if(service==='instagram')return {supported:false,reason:'exige imagem/vídeo e tipo da publicação em metadados'};
+  if(service==='tiktok')return {supported:false,reason:'exige imagem ou vídeo'};
+  if(service==='pinterest')return {supported:false,reason:'exige imagem e seleção do quadro em metadados'};
+  if(service==='youtube')return {supported:false,reason:'exige vídeo, título e categoria'};
+  if(service==='facebook')return {supported:false,reason:'exige tipo da publicação em metadados'};
+  if(service==='googlebusiness')return {supported:false,reason:'exige tipo da publicação em metadados'};
+  return {supported:false,reason:'serviço ou tipo de canal não reconhecido para texto simples'};
+}
+function bufferComposeTextOnlyScheduleSupported(channel,schedulingType){
+  return bufferComposeTextOnlySupport(channel).supported&&schedulingType==='automatic';
+}
 function bufferComposeUpdateControls(){
+  const blocked=!!(typeof bufferComposeBlockedIntent!=='undefined'&&bufferComposeBlockedIntent);
   const connected=bufferComposeIsConnected();
   const load=bufferComposeElement('buffer-compose-load-channels');
   if(load)load.disabled=!connected||bufferComposeChannelsLoading||bufferComposeSubmitting;
@@ -22,11 +40,22 @@ function bufferComposeUpdateControls(){
   const submit=bufferComposeElement('buffer-compose-submit');
   if(submit){
     const confirmed=!!bufferComposeElement('buffer-compose-confirm')?.checked;
-    submit.disabled=!connected||!bufferComposeChannelsLoaded||!bufferComposeSelectedChannel()||bufferComposeSubmitting||!confirmed;
+    const selected=bufferComposeSelectedChannel();
+    const support=bufferComposeTextOnlySupport(selected);
+    const schedulingType=bufferComposeElement('buffer-compose-scheduling')?.value;
+    const notificationNeedsDevice=schedulingType==='notification'&&!selected?.hasActiveMemberDevice;
+    const unsupportedSchedule=!!selected&&support.supported&&!bufferComposeTextOnlyScheduleSupported(selected,schedulingType);
+    submit.disabled=!connected||!bufferComposeChannelsLoaded||!selected||!support.supported||notificationNeedsDevice||unsupportedSchedule||bufferComposeSubmitting||blocked||!confirmed;
   }
   for(const id of ['buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-confirm']){
-    const field=bufferComposeElement(id);if(field)field.disabled=!connected||bufferComposeSubmitting;
+    const field=bufferComposeElement(id);if(field)field.disabled=!connected||bufferComposeSubmitting||blocked;
   }
+  const reconcileCheckbox=bufferComposeElement('buffer-compose-reconcile-confirm');
+  const reconcileButton=bufferComposeElement('buffer-compose-reconcile-button');
+  if(reconcileButton)reconcileButton.disabled=!blocked||!!bufferComposeBlockedIntent?.storageError||!reconcileCheckbox?.checked;
+  const reconcilePanel=bufferComposeElement('buffer-compose-reconcile');
+  if(reconcilePanel)reconcilePanel.hidden=!blocked;
+  if(blocked&&typeof bufferComposeRenderReconciliation==='function')bufferComposeRenderReconciliation();
   const wrap=bufferComposeElement('buffer-compose-datetime-wrap');
   const mode=bufferComposeElement('buffer-compose-mode');
   if(wrap&&mode)wrap.style.display=mode.value==='customScheduled'?'block':'none';
@@ -43,11 +72,12 @@ function bufferComposeRenderChannels(channels){
   channels.forEach((channel,index)=>{
     const option=document.createElement('option');option.value=String(index);
     const label=channel.displayName||channel.name;
-    option.textContent=[label,channel.service,channel.hasActiveMemberDevice?'':'sem dispositivo ativo'].filter(Boolean).join(' · ');
-    option.disabled=!channel.hasActiveMemberDevice;
+    const support=bufferComposeTextOnlySupport(channel);
+    option.textContent=[label,channel.service,channel.hasActiveMemberDevice?'':'sem dispositivo ativo para lembretes',support.supported?'':`indisponível: ${support.reason}`].filter(Boolean).join(' · ');
+    option.disabled=!support.supported;
     select.appendChild(option);
   });
-  if(previous){const index=channels.findIndex(channel=>String(channel.id)===String(previous.id)&&String(channel.organizationId)===String(previous.organizationId)&&channel.hasActiveMemberDevice);if(index>=0)select.value=String(index);}
+  if(previous){const index=channels.findIndex(channel=>String(channel.id)===String(previous.id)&&String(channel.organizationId)===String(previous.organizationId)&&bufferComposeTextOnlySupport(channel).supported);if(index>=0)select.value=String(index);}
 }
 function bufferComposeValidateChannels(payload){
   if(!payload||typeof payload!=='object'||!Array.isArray(payload.channels))return {ok:false,error:'A resposta do Buffer não trouxe uma lista de canais válida.'};
@@ -72,9 +102,10 @@ async function loadBufferChannels(){
     const result=bufferComposeValidateChannels(payload);
     if(!result.ok){bufferComposeChannels=[];bufferComposeChannelsLoaded=false;bufferComposeRenderChannels([]);bufferComposeSetStatus(result.error);return result;}
     bufferComposeChannels=result.channels;bufferComposeChannelsLoaded=true;bufferComposeRenderChannels(bufferComposeChannels);
-    const ready=bufferComposeChannels.filter(channel=>channel.hasActiveMemberDevice).length;
-    bufferComposeSetStatus(ready?`${ready} canal(is) pronto(s) para agendamento.`:'Nenhum canal com dispositivo ativo. Verifique a conexão dos canais no Buffer.');
-    return {ok:true,count:bufferComposeChannels.length,ready};
+    const ready=bufferComposeChannels.filter(channel=>bufferComposeTextOnlySupport(channel).supported).length;
+    const unsupported=bufferComposeChannels.length-ready;
+    bufferComposeSetStatus(ready?`${ready} canal(is) compatível(is) com publicação somente de texto.${unsupported?` ${unsupported} canal(is) indisponível(is) aqui: exige(m) mídia/metadados ou tipo não reconhecido.`:''}`:'Nenhum canal compatível com publicação somente de texto. Instagram, TikTok e Pinterest exigem mídia; YouTube também exige vídeo e metadados; outros tipos não reconhecidos ficam bloqueados.');
+    return {ok:true,count:bufferComposeChannels.length,ready,unsupported};
   }catch(error){
     bufferComposeChannels=[];bufferComposeChannelsLoaded=false;bufferComposeRenderChannels([]);
     bufferComposeSetStatus('Não foi possível carregar os canais. Verifique a conexão e tente novamente.');
