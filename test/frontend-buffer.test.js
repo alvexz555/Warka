@@ -81,3 +81,53 @@ test('adds a distinct read-only Buffer module and overview without changing Metr
   assert.match(frontend, /bufferRequest\('\/api\/buffer\/scheduled'\)/);
   assert.doesNotMatch(frontend, /\/api\/buffer\/(publish|edit|delete)/i);
 });
+
+test('shows reauthorization-required status and lets the user reconnect Buffer without touching Metricool', async () => {
+  const uiSource = readFileSync(new URL('../warka-buffer-ui.js', import.meta.url), 'utf8') +
+    '\nglobalThis.testUI={refreshBufferStatus,connectBuffer,get state(){return bufferConnectionState;}};';
+  const ids = [
+    'buffer-overview-connect','buffer-integration-connect','buffer-overview-load','buffer-integration-load',
+    'buffer-overview-badge','buffer-integration-badge','buffer-overview-note','buffer-integration-note',
+    'buffer-overview-list','buffer-integration-list'
+  ];
+  const document = fakeDocument(ids);
+  const calls = [];
+  let assigned = null;
+  const adminTokenInput = { value: '', addEventListener() {} };
+  const apiBaseInput = { addEventListener() {} };
+  const context = vm.createContext({
+    document,
+    adminTokenInput,
+    apiBaseInput,
+    sessionStorage: { getItem() { return null; } },
+    window: { location: { assign(url) { assigned = url; } } },
+    URL,
+    bufferRequest: async (path, options = {}) => {
+      calls.push({ path, method: options.method || 'GET' });
+      if (path === '/api/buffer/status') return { connected: false, configured: true, reauthorizationRequired: true };
+      if (path === '/api/buffer/connect') return { url: 'https://auth.buffer.com/auth?state=one-time' };
+      throw new Error(`unexpected endpoint ${path}`);
+    },
+    bufferSetListMessage(rootId, message) {
+      document.getElementById(rootId).textContent = message;
+    }
+  });
+  vm.runInContext(uiSource, context);
+  const result = await context.testUI.refreshBufferStatus();
+  assert.equal(result.state, 'reauthorization-required');
+  assert.equal(context.testUI.state, 'reauthorization-required');
+  assert.equal(document.elements['buffer-overview-badge'].textContent, 'Reconexão necessária');
+  assert.match(document.elements['buffer-integration-note'].textContent, /Reconecte/);
+  for (const id of ['buffer-overview-connect','buffer-integration-connect']) {
+    assert.equal(document.elements[id].disabled, false);
+    assert.equal(document.elements[id].textContent, 'Reconectar Buffer');
+  }
+  for (const id of ['buffer-overview-load','buffer-integration-load']) assert.equal(document.elements[id].disabled, true);
+
+  await context.testUI.connectBuffer();
+  assert.equal(assigned, 'https://auth.buffer.com/auth?state=one-time');
+  assert.deepEqual(calls, [
+    { path: '/api/buffer/status', method: 'GET' },
+    { path: '/api/buffer/connect', method: 'POST' }
+  ]);
+});
