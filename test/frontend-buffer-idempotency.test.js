@@ -7,7 +7,7 @@ const source=readFileSync(new URL('../warka-buffer-compose.js',import.meta.url),
 class Element{
   constructor(id=''){this.id=id;this.children=[];this.listeners={};this.textContent='';this.value=id==='buffer-compose-mode'?'addToQueue':id==='buffer-compose-scheduling'?'automatic':'';this.disabled=false;this._checked=false;this.style={};}
   get checked(){return this._checked;}
-  set checked(value){const changed=this._checked!==!!value;this._checked=!!value;if(changed&&this._checked&&this.listeners.change)for(const fn of this.listeners.change)fn({target:this});}
+  set checked(value){const changed=this._checked!==!!value;this._checked=!!value;if(changed&&this._checked&&this.listeners.change)for(const fn of this.listeners.change)fn({target:this,isTrusted:true});}
   addEventListener(name,fn){(this.listeners[name]||=[]).push(fn);}
   replaceChildren(...children){this.children=children;if(this.id==='buffer-compose-channel')this.value='';}
   appendChild(child){this.children.push(child);return child;}
@@ -36,6 +36,11 @@ function storage(){const values=new Map();return {getItem:k=>values.get(k)||null
   const post=first.calls.find(c=>c.path==='/api/buffer/posts');
   const key=post.options.headers['Idempotency-Key'];
   assert.equal(typeof key,'string');assert.ok(key.length>=16);
+  const sentPayload=JSON.parse(post.options.body);
+  assert.equal(sentPayload.confirmed,true,'the request must carry the explicit confirmation signal');
+  const persistedIntent=JSON.parse(saved.getItem('warka-buffer-uncertain-intent-v1'));
+  assert.equal(persistedIntent.intentId,key);
+  assert.equal(Object.hasOwn(persistedIntent,'confirmed'),false,'confirmation must not be persisted for reuse');
   assert.equal(saved.getItem('warka-buffer-uncertain-intent-v1').includes(key),true);
   const reloaded=page(saved,async()=>({post:{id:'should-not-send',text:'hello',dueAt:null}}));
   assert.equal(reloaded.elements['buffer-compose-submit'].disabled,true);
