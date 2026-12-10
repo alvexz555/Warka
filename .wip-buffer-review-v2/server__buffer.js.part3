@@ -1,0 +1,4 @@
+e handlers never return token data.
+    _constants: { AUTHORIZATION_ENDPOINT, TOKEN_ENDPOINT, GRAPHQL_ENDPOINT, PAGE_SIZE, MAX_PAGES, MAX_POSTS }
+  };
+}
