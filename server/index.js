@@ -16,6 +16,7 @@ import { createGeminiService } from "./gemini.js";
 import { registerGeminiRoutes } from "./gemini-routes.js";
 import { createBufferIntegration } from "./buffer.js";
 import { registerBufferRoutes } from "./buffer-routes.js";
+import { createBufferAnalytics } from "./buffer-analytics.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
@@ -210,7 +211,8 @@ app.post("/api/metricool/call", requireAdmin, (req, res) => {
 registerBufferRoutes({
   app,
   requireAdmin,
-  buffer: createBufferIntegration()
+  buffer: createBufferIntegration(),
+  analytics: createBufferAnalytics()
 });
 
 app.listen(port, "0.0.0.0", () => console.log("Warka backend listening on port " + port));
