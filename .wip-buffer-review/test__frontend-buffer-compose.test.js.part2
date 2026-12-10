@@ -1,0 +1,112 @@
+st('tracks the existing Buffer state and invalidates channels after disconnect',async()=>{
+  const h=createHarness();
+  await loadChannels(h);
+  assert.equal(h.elements['buffer-compose-submit'].disabled,true);
+  h.context.setBufferState('disconnected');
+  assert.equal(h.elements['buffer-compose-load-channels'].disabled,true);
+  assert.equal(h.elements['buffer-compose-channel'].children.length,1);
+  assert.equal((await h.api.loadBufferChannels()).ok,false);
+  assert.equal(h.calls.length,1);
+  h.context.setBufferState('connected');
+  assert.equal(h.elements['buffer-compose-load-channels'].disabled,false);
+  assert.equal(h.elements['buffer-compose-submit'].disabled,true);
+});
+
+test('timeout is surfaced as an uncertain result and never suggests resending',async()=>{
+  const h=createHarness();
+  await loadChannels(h);
+  h.context.bufferRequest=async(path,options)=>{
+    if(path==='/api/buffer/channels')return activeChannels;
+    return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(new Error('aborted'))));
+  };
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Olá';
+  h.elements['buffer-compose-confirm'].checked=true;
+  const pending=h.api.submitBufferCompose();
+  h.timers.at(-1)();
+  const result=await pending;
+  assert.equal(result.error,'timeout');
+  assert.match(h.elements['buffer-compose-status'].textContent,/tempo de espera terminou/);
+  assert.match(h.elements['buffer-compose-status'].textContent,/não reenvie/);
+  assert.doesNotMatch(h.elements['buffer-compose-status'].textContent,/tente novamente/);
+});
+
+
+test('HTTP 502 is treated as an indeterminate write, not a safe rejection',async()=>{
+  const h=createHarness(async()=>{const e=new Error('write_result_indeterminate');e.status=502;throw e;});
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Olá';
+  h.elements['buffer-compose-confirm'].checked=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.uncertain,true);
+  assert.match(h.elements['buffer-compose-status'].textContent,/não reenvie/);
+});
+
+test('queue accepts a successful post without an assigned time',async()=>{
+  const h=createHarness(async()=>({post:{id:'post-10',text:'Olá',dueAt:null}}));
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Olá';
+  h.elements['buffer-compose-confirm'].checked=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.ok,true);
+  assert.match(h.elements['buffer-compose-status'].textContent,/horário ainda não definido/);
+});
+
+test('uncertain intent survives reload and explicit reconciliation never resends or reuses it',async()=>{
+  const storage=new Map();
+  const h=createHarness(async()=>{throw new Error('socket closed');},storage);
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='segredo do post';h.elements['buffer-compose-confirm'].checked=true;
+  const uncertain=await h.api.submitBufferCompose();
+  assert.equal(uncertain.uncertain,true);
+  const saved=JSON.parse(storage.get('warka-buffer-uncertain-intent-v1'));
+  assert.equal(saved.channel,'Canal <img src=x>');assert.equal(saved.service,'twitter');
+  assert.equal(saved.text,undefined);assert.equal(saved.token,undefined);
+  const reloaded=createHarness(async()=>{throw new Error('must not call');},storage);
+  assert.equal(reloaded.elements['buffer-compose-reconcile'].hidden,false);
+  assert.match(reloaded.elements['buffer-compose-reconcile-details'].textContent,/Canal: Canal <img src=x> \(twitter\)/);
+  assert.equal(reloaded.elements['buffer-compose-submit'].disabled,true);
+  reloaded.elements['buffer-compose-reconcile-confirm'].checked=true;
+  reloaded.api.bufferComposeReconcileIntent();
+  assert.equal(storage.has('warka-buffer-uncertain-intent-v1'),false);
+  assert.equal(reloaded.elements['buffer-compose-reconcile'].hidden,true);
+  assert.match(reloaded.elements['buffer-compose-status'].textContent,/Somente novos envios foram liberados/);
+  assert.equal(reloaded.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+});
+
+test('storage failures fail closed and prevent post creation',async()=>{
+  const h=createHarness();
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='Olá';h.elements['buffer-compose-confirm'].checked=true;
+  h.storageFaults.set=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.error,'storage write failed');
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+  assert.match(h.elements['buffer-compose-status'].textContent,/Nenhuma solicitação foi enviada/);
+  assert.equal(h.elements['buffer-compose-submit'].disabled,true);
+  assert.equal(h.elements['buffer-compose-reconcile-button'].disabled,true);
+});
+
+test('storage event from another tab refreshes the blocked composer',async()=>{
+  const storage=new Map();
+  const first=createHarness(async()=>{throw new Error('socket closed');},storage);
+  await loadChannels(first);first.elements['buffer-compose-channel'].value='0';first.elements['buffer-compose-text'].value='Olá';first.elements['buffer-compose-confirm'].checked=true;
+  await first.api.submitBufferCompose();
+  const otherTab=createHarness(async()=>({post:{id:'new-post',text:'novo',dueAt:null}}),storage);
+  assert.equal(otherTab.elements['buffer-compose-submit'].disabled,true);
+  storage.delete('warka-buffer-uncertain-intent-v1');
+  otherTab.storageListeners[0]({key:'warka-buffer-uncertain-intent-v1',newValue:null});
+  assert.equal(otherTab.elements['buffer-compose-reconcile'].hidden,true);
+  assert.equal(otherTab.elements['buffer-compose-submit'].disabled,true); // fresh form still needs channel, text and confirmation
+});
+
+test('unavailable storage on load also blocks all writes and reports the failure',async()=>{
+  const h=createHarness();h.storageFaults.get=true;
+  await loadChannels(h);
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.error,'storage unavailable');
+  assert.match(h.elements['buffer-compose-status'].textContent,/armazenamento de segurança/);
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+});
