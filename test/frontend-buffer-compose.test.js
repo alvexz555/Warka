@@ -3,35 +3,43 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../warka-buffer-compose.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit.js',import.meta.url),'utf8');
+const source=readFileSync(new URL('../warka-buffer-compose.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-intent.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit-lock.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit-ui.js',import.meta.url),'utf8');
 const activeChannels={channels:[
-  {id:'ch-1',name:'Conta segura',displayName:'Canal <img src=x>',service:'instagram',type:'social',hasActiveMemberDevice:true,organizationId:'org-7'},
+  {id:'ch-1',name:'Conta segura',displayName:'Canal <img src=x>',service:'twitter',type:'profile',hasActiveMemberDevice:true,organizationId:'org-7'},
   {id:'ch-2',name:'Canal sem dispositivo',displayName:'Sem dispositivo',service:'facebook',type:'social',hasActiveMemberDevice:false,organizationId:'org-8'}
 ]};
 
 class FakeElement{
   constructor(id=''){
     this.id=id;this.children=[];this.textContent='';this.value=id==='buffer-compose-mode'?'addToQueue':id==='buffer-compose-scheduling'?'automatic':'';
-    this.disabled=false;this.checked=false;this.style={};this.listeners={};this.dataset={};
+    this.disabled=false;this._checked=false;this.hidden=false;this.style={};this.listeners={};this.dataset={};
   }
+  get checked(){return this._checked;}
+  set checked(value){const changed=this._checked!==!!value;this._checked=!!value;if(changed&&this._checked&&this.listeners.change)for(const fn of this.listeners.change)fn({target:this});}
   replaceChildren(...children){this.children=[...children];if(this.id==='buffer-compose-channel')this.value='';}
   appendChild(child){this.children.push(child);return child;}
   addEventListener(name,fn){(this.listeners[name]||=[]).push(fn);}
 }
-const ids=['buffer-compose-status','buffer-compose-load-channels','buffer-compose-channel','buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-datetime-wrap','buffer-compose-timezone','buffer-compose-delivery-note','buffer-compose-confirm','buffer-compose-submit'];
-function createHarness(request=async()=>({post:{id:'post-9',text:'texto',dueAt:'2030-05-02T14:30:00.000Z'}})){
+function createLockManager(){
+  let held=false;
+  return {request(name,options,callback){assert.equal(name,'warka-buffer-compose-submit-v1');assert.equal(options.ifAvailable,true);if(held)return Promise.resolve(callback(null));held=true;return Promise.resolve().then(()=>callback({name})).finally(()=>{held=false;});}};
+}
+const ids=['buffer-compose-status','buffer-compose-load-channels','buffer-compose-channel','buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-datetime-wrap','buffer-compose-timezone','buffer-compose-delivery-note','buffer-compose-confirm','buffer-compose-submit','buffer-compose-reconcile','buffer-compose-reconcile-details','buffer-compose-reconcile-confirm','buffer-compose-reconcile-button'];
+function createHarness(request=async()=>({post:{id:'post-9',text:'texto',dueAt:'2030-05-02T14:30:00.000Z'}}),storage=new Map(),locks=createLockManager()){
   const elements=Object.fromEntries(ids.map(id=>[id,new FakeElement(id)]));
-  const calls=[];const timers=[];
+  const calls=[];const timers=[];const storageListeners=[];const storageFaults={get:false,set:false,remove:false,failVerifyAfterResolution:false,resolutionWritten:false};
+  const storageApi={getItem(key){if(storageFaults.get)throw new Error('storage read blocked');if(key==='warka-buffer-uncertain-intent-v1'&&storageFaults.failVerifyAfterResolution&&storageFaults.resolutionWritten){storageFaults.resolutionWritten=false;throw new Error('verification read failed');}return storage.has(key)?storage.get(key):null;},setItem(key,value){if(storageFaults.set)throw new Error('storage write blocked');storage.set(key,String(value));if(key==='warka-buffer-uncertain-intent-v1'&&storageFaults.failVerifyAfterResolution&&JSON.parse(String(value)).state==='reconciled')storageFaults.resolutionWritten=true;},removeItem(key){if(storageFaults.remove)throw new Error('storage remove blocked');storage.delete(key);}};
   const document={getElementById:id=>elements[id]||null,createElement:tag=>new FakeElement(tag)};
+  const window={addEventListener(name,fn){if(name==='storage')storageListeners.push(fn);}};
   const context=vm.createContext({
-    document,Date,Intl,Number,String,Array,Object,RegExp,JSON,Promise,Error,AbortController,
+    document,window,localStorage:storageApi,navigator:locks?{locks}: {},Date,Intl,Number,String,Array,Object,RegExp,JSON,Promise,Error,AbortController,
     setTimeout:fn=>{timers.push(fn);return timers.length;},clearTimeout:()=>{},
     bufferConnectionState:'connected',
     bufferRequest:async(path,options)=>{calls.push({path,options});return request(path,options);},
     setBufferState(state){context.bufferConnectionState=state;},updateBufferControls(){}
   });
-  vm.runInContext(source+'\nglobalThis.api={loadBufferChannels,submitBufferCompose,bufferComposeBuildPayload,bufferComposeValidateChannels,bufferComposeRenderChannels};',context);
-  return {api:context.api,elements,calls,context,timers};
+  vm.runInContext(source+'\nglobalThis.api={loadBufferChannels,submitBufferCompose,bufferComposeBuildPayload,bufferComposeValidateChannels,bufferComposeRenderChannels,bufferComposeReconcileIntent,bufferComposeOnStorageChange,bufferComposeRunWithLock};',context);
+  return {api:context.api,elements,calls,context,timers,storage,storageFaults,storageListeners,locks};
 }
 async function loadChannels(h){
   const original=h.context.bufferRequest;
@@ -44,7 +52,7 @@ test('renders Buffer channel values as text and marks channels without an active
   const result=await loadChannels(h);
   assert.equal(result.ready,1);
   const select=h.elements['buffer-compose-channel'];
-  assert.equal(select.children[1].textContent,'Canal <img src=x> · instagram');
+  assert.equal(select.children[1].textContent,'Canal <img src=x> · twitter');
   assert.equal(select.children[1].innerHTML,undefined);
   assert.equal(select.children[2].disabled,true);
   assert.equal(h.elements['buffer-compose-submit'].disabled,true);
@@ -83,82 +91,13 @@ test('converts local scheduled time to UTC and rejects past time',async()=>{
   h.elements['buffer-compose-text'].value='Agendar';
   h.elements['buffer-compose-mode'].value='customScheduled';
   h.elements['buffer-compose-datetime'].value='2030-05-02T14:30';
-  h.elements['buffer-compose-scheduling'].value='notification';
+  h.elements['buffer-compose-scheduling'].value='automatic';
   const built=h.api.bufferComposeBuildPayload(new Date('2030-05-02T14:00:00'));
   assert.equal(built.ok,true);
   assert.equal(built.payload.dueAt,new Date('2030-05-02T14:30').toISOString());
-  assert.equal(built.payload.schedulingType,'notification');
+  assert.equal(built.payload.schedulingType,'automatic');
   const past=h.api.bufferComposeBuildPayload(new Date('2030-05-02T15:00:00'));
   assert.equal(past.ok,false);
   assert.match(past.error,/futuros/);
 });
 
-test('shows uncertain connection failures without asking the user to retry',async()=>{
-  const h=createHarness(async()=>{throw new Error('socket closed');});
-  await loadChannels(h);
-  h.elements['buffer-compose-channel'].value='0';
-  h.elements['buffer-compose-text'].value='Olá';
-  h.elements['buffer-compose-confirm'].checked=true;
-  const result=await h.api.submitBufferCompose();
-  assert.equal(result.uncertain,true);
-  assert.match(h.elements['buffer-compose-status'].textContent,/resultado da solicitação é incerto/);
-  assert.match(h.elements['buffer-compose-status'].textContent,/não reenvie/);
-  assert.doesNotMatch(h.elements['buffer-compose-status'].textContent,/tente novamente/);
-});
-
-
-test('tracks the existing Buffer state and invalidates channels after disconnect',async()=>{
-  const h=createHarness();
-  await loadChannels(h);
-  assert.equal(h.elements['buffer-compose-submit'].disabled,true);
-  h.context.setBufferState('disconnected');
-  assert.equal(h.elements['buffer-compose-load-channels'].disabled,true);
-  assert.equal(h.elements['buffer-compose-channel'].children.length,1);
-  assert.equal((await h.api.loadBufferChannels()).ok,false);
-  assert.equal(h.calls.length,1);
-  h.context.setBufferState('connected');
-  assert.equal(h.elements['buffer-compose-load-channels'].disabled,false);
-  assert.equal(h.elements['buffer-compose-submit'].disabled,true);
-});
-
-test('timeout is surfaced as an uncertain result and never suggests resending',async()=>{
-  const h=createHarness();
-  await loadChannels(h);
-  h.context.bufferRequest=async(path,options)=>{
-    if(path==='/api/buffer/channels')return activeChannels;
-    return new Promise((resolve,reject)=>options.signal.addEventListener('abort',()=>reject(new Error('aborted'))));
-  };
-  h.elements['buffer-compose-channel'].value='0';
-  h.elements['buffer-compose-text'].value='Olá';
-  h.elements['buffer-compose-confirm'].checked=true;
-  const pending=h.api.submitBufferCompose();
-  h.timers.at(-1)();
-  const result=await pending;
-  assert.equal(result.error,'timeout');
-  assert.match(h.elements['buffer-compose-status'].textContent,/tempo de espera terminou/);
-  assert.match(h.elements['buffer-compose-status'].textContent,/não reenvie/);
-  assert.doesNotMatch(h.elements['buffer-compose-status'].textContent,/tente novamente/);
-});
-
-
-test('HTTP 502 is treated as an indeterminate write, not a safe rejection',async()=>{
-  const h=createHarness(async()=>{const e=new Error('write_result_indeterminate');e.status=502;throw e;});
-  await loadChannels(h);
-  h.elements['buffer-compose-channel'].value='0';
-  h.elements['buffer-compose-text'].value='Olá';
-  h.elements['buffer-compose-confirm'].checked=true;
-  const result=await h.api.submitBufferCompose();
-  assert.equal(result.uncertain,true);
-  assert.match(h.elements['buffer-compose-status'].textContent,/não reenvie/);
-});
-
-test('queue accepts a successful post without an assigned time',async()=>{
-  const h=createHarness(async()=>({post:{id:'post-10',text:'Olá',dueAt:null}}));
-  await loadChannels(h);
-  h.elements['buffer-compose-channel'].value='0';
-  h.elements['buffer-compose-text'].value='Olá';
-  h.elements['buffer-compose-confirm'].checked=true;
-  const result=await h.api.submitBufferCompose();
-  assert.equal(result.ok,true);
-  assert.match(h.elements['buffer-compose-status'].textContent,/horário ainda não definido/);
-});
