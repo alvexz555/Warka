@@ -1,0 +1,26 @@
+Message('buffer-overview-list','Carregando publicações agendadas do Buffer…');
+  bufferSetListMessage('buffer-integration-list','Carregando publicações agendadas do Buffer…');
+  for(const id of ['buffer-overview-note','buffer-integration-note']){const note=document.getElementById(id);if(note)note.textContent='Carregando publicações agendadas do Buffer…';}
+  try{
+    const data=await bufferRequest('/api/buffer/scheduled');
+    const result=renderBufferScheduledPosts(data);
+    if(!result.ok){
+      for(const id of ['buffer-overview-note','buffer-integration-note']){const note=document.getElementById(id);if(note)note.textContent='A resposta da consulta do Buffer não pôde ser validada.';}
+    }else{
+      const count=result.posts.length;
+      const note=result.truncated?`Lista parcial · ${count} publicação(ões) exibida(s); há mais resultados no Buffer.`:count===0?'Consulta concluída · lista vazia.':`Consulta concluída · ${count} publicação(ões) agendada(s).`;
+      for(const id of ['buffer-overview-note','buffer-integration-note']){const element=document.getElementById(id);if(element)element.textContent=note;}
+    }
+    return result;
+  }catch(error){
+    const message=bufferErrorMessage(error,'carregar as publicações agendadas');
+    bufferSetListMessage('buffer-overview-list',message);
+    bufferSetListMessage('buffer-integration-list',message);
+    for(const id of ['buffer-overview-note','buffer-integration-note']){const note=document.getElementById(id);if(note)note.textContent=message;}
+    return {ok:false,error:'schedule request failed'};
+  }finally{bufferPostsLoading=false;updateBufferControls();}
+}
+if(adminTokenInput.value||sessionStorage.getItem('warka-admin-token'))refreshBufferStatus();
+else setBufferState('unknown');
+adminTokenInput.addEventListener('change',()=>{if(adminTokenInput.value.trim())refreshBufferStatus();});
+apiBaseInput.addEventListener('change',()=>{if(adminTokenInput.value||sessionStorage.getItem('warka-admin-token'))refreshBufferStatus();});
