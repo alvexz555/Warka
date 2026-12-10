@@ -1,6 +1,7 @@
 import { createBufferOperations } from "./buffer-operations.js";
 import { createHash, randomBytes } from "node:crypto";
 import { createBufferStore } from "./buffer-store.js";
+import { runIdempotentBufferWrite } from "./buffer-idempotency.js";
 import { AUTHORIZATION_ENDPOINT, TOKEN_ENDPOINT, GRAPHQL_ENDPOINT, REQUEST_TIMEOUT_MS, ACCESS_TOKEN_SKEW_MS, PAGE_SIZE, MAX_PAGES, MAX_POSTS, REQUIRED_SCOPES, ORGANIZATIONS_QUERY, CHANNELS_QUERY, SCHEDULED_POSTS_QUERY, CREATE_POST_MUTATION, configuredValues, oauthError, safeEqual, validateTokenPayload, parseJsonResponse } from "./buffer-internals.js";
 
 export function createBufferIntegration({
@@ -72,10 +73,14 @@ export function createBufferIntegration({
     let pending = null;
     await store.update(data => {
       const stored = data.pending;
-      // Consume once, even on an expired/mismatched callback. Never retain a verifier on failure.
-      data.pending = null;
-      if (stored && safeEqual(stored.state, state) && clock() - stored.issued_at <= 10 * 60_000 && clock() >= stored.issued_at) {
-        pending = stored;
+      // A public callback with an unrelated state must not invalidate the real in-flight attempt.
+      // Matching callbacks consume the state even when it has expired, preventing replay.
+      if (stored && safeEqual(stored.state, state)) {
+        data.pending = null;
+        const now = clock();
+        if (Number.isFinite(stored.issued_at) && now - stored.issued_at <= 10 * 60_000 && now >= stored.issued_at) {
+          pending = stored;
+        }
       }
     });
     if (!pending) throw oauthError("BufferInvalidStateError", "Não foi possível validar esta tentativa de conexão Buffer; inicie a conexão novamente.");
@@ -209,7 +214,20 @@ export function createBufferIntegration({
     return payload?.data;
   }
 
-  const { channels, createPost, scheduledPosts } = createBufferOperations({ graphQL, requireConfigured, clock });
+  const { channels, createPost: executeCreatePost, scheduledPosts } = createBufferOperations({ graphQL, requireConfigured, clock });
+
+  async function createPost(input, intentId) {
+    const store = await getStore();
+    // Route handlers require a client key; generated IDs preserve the direct helper's test API.
+    const effectiveIntentId = typeof intentId === "string" && intentId ? intentId : randomBytes(24).toString("hex");
+    return runIdempotentBufferWrite({
+      store,
+      intentId: effectiveIntentId,
+      payload: input,
+      execute: () => executeCreatePost(input),
+      clock
+    });
+  }
 
   return {
     status,
