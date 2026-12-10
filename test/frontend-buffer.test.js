@@ -68,7 +68,7 @@ test('renders Buffer text through safe text nodes in both separate views', () =>
 
 test('adds a distinct read-only Buffer module and overview without changing Metricool sources', () => {
   const layoutContext = vm.createContext({ window: {} });
-  for (const file of ['warka-layout-1.js', 'warka-layout-2.js', 'warka-layout-3.js']) {
+  for (const file of ['warka-layout-1.js', 'warka-layout-2.js', 'warka-layout-3-prefix.js', 'warka-layout-3.js']) {
     vm.runInContext(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), layoutContext);
   }
   const layout = layoutContext.window.warkaLayout;
