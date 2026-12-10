@@ -11,8 +11,12 @@ function bufferComposeBuildPayload(now=new Date()){
   const support=bufferComposeTextOnlySupport(channel);
   if(!support.supported)return {ok:false,error:`Este fluxo publica apenas texto simples; ${support.reason}.`};
   if(schedulingType==='notification'&&!channel.hasActiveMemberDevice)return {ok:false,error:'Para receber um lembrete, este canal precisa ter um dispositivo ativo no Buffer.'};
-  if(!bufferComposeTextOnlyScheduleSupported(channel,schedulingType))return {ok:false,error:'Este fluxo de texto simples só permite publicação automática neste canal.'};
+  if(!bufferComposeTextOnlyScheduleSupported(channel,schedulingType))return {ok:false,error:'O tipo de entrega selecionado não é compatível com este canal. Instagram pessoal exige lembrete manual.'};
   const payload={organizationId:channel.organizationId,channelId:channel.id,text,mode,schedulingType};
+  if(channel.service.toLowerCase()==='instagram'){
+    if(!bufferComposeHasMedia(channel))return {ok:false,error:'Envie uma imagem ou vídeo para o Buffer antes de confirmar.'};
+    payload.asset={id:bufferComposeMedia.id,kind:bufferComposeMedia.kind};
+  }
   if(mode==='customScheduled'){
     const localValue=bufferComposeElement('buffer-compose-datetime')?.value;
     if(typeof localValue!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localValue))return {ok:false,error:'Informe uma data e horário local válidos.'};
@@ -28,7 +32,7 @@ function bufferComposeBuildPayload(now=new Date()){
 }
 function bufferComposeIsUncertain(error,timedOut){return timedOut||!Number.isFinite(Number(error?.status))||Number(error?.status)>=500||Number(error?.status)===409||Number(error?.status)===408;}
 async function submitBufferCompose(){
-  if(bufferComposeSubmitting)return {ok:false,error:'request already in progress'};
+  if(bufferComposeSubmitting||bufferComposeUploading)return {ok:false,error:'request already in progress'};
   bufferComposeSubmitting=true;bufferComposeUpdateControls();
   return Promise.resolve(bufferComposeGenerationInitPromise).then(()=>bufferComposeRunWithLock(async()=>{
     const stored=bufferComposeReadUncertainIntent();
