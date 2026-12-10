@@ -1,0 +1,105 @@
+const BUFFER_UNCERTAIN_INTENT_KEY='warka-buffer-uncertain-intent-v1';
+let bufferComposeIntentSequence=0;
+function bufferComposeReadUncertainIntent(){
+  try{
+    const raw=localStorage.getItem(BUFFER_UNCERTAIN_INTENT_KEY);
+    if(raw===null)return {ok:true,intent:null};
+    const value=JSON.parse(raw);
+    if(!value||typeof value!=='object'||typeof value.intentId!=='string'||!value.intentId)return {ok:false,error:'O registro de segurança está inválido.'};
+    return {ok:true,intent:value};
+  }catch{return {ok:false,error:'Não foi possível ler o armazenamento de segurança do navegador.'};}
+}
+const bufferComposeInitialIntent=bufferComposeReadUncertainIntent();
+let bufferComposeBlockedIntent=bufferComposeInitialIntent.ok?bufferComposeInitialIntent.intent:{storageError:true};
+function bufferComposeStoreUncertainIntent(intent){
+  try{
+    localStorage.setItem(BUFFER_UNCERTAIN_INTENT_KEY,JSON.stringify(intent));
+    bufferComposeBlockedIntent=intent;
+    bufferComposeUpdateControls();
+    return true;
+  }catch{
+    bufferComposeBlockedIntent={...intent,storageError:true};
+    bufferComposeUpdateControls();
+    return false;
+  }
+}
+function bufferComposeClearIntent(intentId){
+  try{
+    const raw=localStorage.getItem(BUFFER_UNCERTAIN_INTENT_KEY);
+    const current=raw===null?null:JSON.parse(raw);
+    if(current&&current.intentId!==intentId)return false;
+    if(current)localStorage.removeItem(BUFFER_UNCERTAIN_INTENT_KEY);
+    if(bufferComposeBlockedIntent?.intentId===intentId||!intentId)bufferComposeBlockedIntent=null;
+    bufferComposeUpdateControls();
+    return true;
+  }catch{
+    if(bufferComposeBlockedIntent)bufferComposeBlockedIntent={...bufferComposeBlockedIntent,storageError:true};
+    bufferComposeUpdateControls();
+    return false;
+  }
+}
+function bufferComposeRenderReconciliation(){
+  const panel=bufferComposeElement('buffer-compose-reconcile');
+  const details=bufferComposeElement('buffer-compose-reconcile-details');
+  const checkbox=bufferComposeElement('buffer-compose-reconcile-confirm');
+  const button=bufferComposeElement('buffer-compose-reconcile-button');
+  const blocked=!!bufferComposeBlockedIntent;
+  if(panel)panel.hidden=!blocked;
+  if(details&&blocked){
+    const intent=bufferComposeBlockedIntent;
+    if(intent.storageError)details.textContent='O bloqueio está ativo, mas o armazenamento de segurança falhou. Nenhum novo envio será permitido até que ele volte a funcionar; confirme apenas depois da verificação manual no Buffer.';
+    else{
+      const parts=['Confira manualmente no Buffer.'];
+      if(typeof intent.channel==='string'&&intent.channel)parts.push(`Canal: ${intent.channel}${intent.service?` (${intent.service})`:''}.`);
+      if(typeof intent.attemptedAt==='string'&&Number.isFinite(Date.parse(intent.attemptedAt)))parts.push(`Tentativa: ${new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(new Date(intent.attemptedAt))}.`);
+      if(typeof intent.scheduledAt==='string'&&Number.isFinite(Date.parse(intent.scheduledAt)))parts.push(`Horário previsto: ${new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(new Date(intent.scheduledAt))}.`);
+      parts.push('Esta confirmação não enviará nem recriará nada.');
+      details.textContent=parts.join(' ');
+    }
+  }
+  if(button)button.disabled=!blocked||!!bufferComposeBlockedIntent?.storageError||!checkbox?.checked||bufferComposeSubmitting;
+  if(checkbox)checkbox.disabled=bufferComposeSubmitting;
+}
+function bufferComposeRefreshIntentFromStorage(){
+  const result=bufferComposeReadUncertainIntent();
+  if(!result.ok){bufferComposeBlockedIntent={storageError:true};bufferComposeSetStatus(`${result.error} O envio permanece bloqueado por segurança.`);}
+  else if(!(bufferComposeSubmitting&&bufferComposeBlockedIntent))bufferComposeBlockedIntent=result.intent;
+  bufferComposeRenderReconciliation();bufferComposeUpdateControls();
+}
+function bufferComposeOnStorageChange(event){
+  if(event&&event.key!==null&&event.key!==BUFFER_UNCERTAIN_INTENT_KEY)return;
+  if(bufferComposeSubmitting&&bufferComposeBlockedIntent&&event?.newValue===null){
+    if(!bufferComposeStoreUncertainIntent(bufferComposeBlockedIntent))bufferComposeSetStatus('Outra aba alterou o bloqueio enquanto havia um envio em andamento e o armazenamento falhou. Não inicie novos envios.');
+    return;
+  }
+  bufferComposeRefreshIntentFromStorage();
+}
+function bufferComposeReconcileIntent(){
+  const checkbox=bufferComposeElement('buffer-compose-reconcile-confirm');
+  if(bufferComposeSubmitting)return {ok:false,error:'request in progress'};
+  if(!bufferComposeBlockedIntent)return {ok:false,error:'No pending reconciliation'};
+  if(!checkbox?.checked){bufferComposeSetStatus('Marque a confirmação somente depois de verificar manualmente a tentativa no Buffer.');return {ok:false,error:'reconciliation confirmation required'};}
+  const current=bufferComposeReadUncertainIntent();
+  if(!current.ok){bufferComposeBlockedIntent={...(bufferComposeBlockedIntent||{}),storageError:true};bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus(`${current.error} O bloqueio foi mantido; nada foi enviado.`);return {ok:false,error:'storage unavailable'};}
+  if(current.intent&&current.intent.intentId!==bufferComposeBlockedIntent?.intentId){bufferComposeBlockedIntent=current.intent;bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus('Há outra tentativa pendente em outra aba. Confira-a no Buffer antes de confirmar.');return {ok:false,error:'another intent pending'};}
+  try{if(current.intent)localStorage.removeItem(BUFFER_UNCERTAIN_INTENT_KEY);}catch{
+    bufferComposeBlockedIntent={...(bufferComposeBlockedIntent||{}),storageError:true};bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus('Falha ao salvar a reconciliação. O bloqueio permanece e nada foi enviado.');return {ok:false,error:'storage write failed'};
+  }
+  bufferComposeBlockedIntent=null;if(checkbox)checkbox.checked=false;
+  bufferComposeRenderReconciliation();bufferComposeUpdateControls();
+  bufferComposeSetStatus('Verificação manual confirmada. Somente novos envios foram liberados; a tentativa anterior não será reutilizada.');
+  return {ok:true};
+}
+function bufferComposeInitStorageSync(){
+  if(typeof window!=='undefined'&&typeof window.addEventListener==='function')window.addEventListener('storage',bufferComposeOnStorageChange);
+  bufferComposeRenderReconciliation();
+}
+function bufferComposeNewIntentId(){
+  if(typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function')return crypto.randomUUID();
+  bufferComposeIntentSequence++;
+  return `${Date.now().toString(36)}-${bufferComposeIntentSequence.toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+function bufferComposeBuildPayload(now=new Date()){
+  const channel=bufferComposeSelectedChannel();
+  const text=bufferComposeElement('buffer-compose-text')?.value;
+  const mode=bufferCom
