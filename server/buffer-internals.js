@@ -8,12 +8,26 @@ const ACCESS_TOKEN_SKEW_MS = 60_000;
 const PAGE_SIZE = 50;
 const MAX_PAGES = 20;
 const MAX_POSTS = 1_000;
+const REQUIRED_SCOPES = Object.freeze(["account:read", "posts:read", "posts:write", "offline_access"]);
 
 const ORGANIZATIONS_QUERY = `query WarkaBufferOrganizations {
   account { organizations { id name } }
 }`;
 
-// Only the documented posts read query is sent; `scheduled` is the PostStatus for scheduled posts.
+// Documented read query: `scheduled` is the PostStatus for scheduled posts.
+const CHANNELS_QUERY = `query WarkaBufferChannels($organizationId: OrganizationId!) {
+  channels(input: { organizationId: $organizationId }) {
+    id name displayName service type hasActiveMemberDevice
+  }
+}`;
+
+const CREATE_POST_MUTATION = `mutation WarkaBufferCreatePost($input: CreatePostInput!) {
+  createPost(input: $input) {
+    ... on PostActionSuccess { post { id text dueAt } }
+    ... on MutationError { message }
+  }
+}`;
+
 const SCHEDULED_POSTS_QUERY = `query WarkaBufferScheduledPosts($organizationId: OrganizationId!, $first: Int!, $after: String) {
   posts(
     input: { organizationId: $organizationId, filter: { status: [scheduled] } }
@@ -67,8 +81,9 @@ function validateTokenPayload(payload, now, { requireRefresh = true, previousSco
   }
   const scope = typeof payload.scope === "string" ? payload.scope : previousScope;
   const grantedScopes = typeof scope === "string" ? scope.split(/\s+/).filter(Boolean) : [];
-  if (!grantedScopes.includes("posts:read")) {
-    throw oauthError("BufferScopeError", "A autorização Buffer não concedeu o escopo posts:read.");
+  const missingScopes = REQUIRED_SCOPES.filter(required => !grantedScopes.includes(required));
+  if (missingScopes.length) {
+    throw oauthError("BufferScopeError", "A autorização Buffer não concedeu todos os escopos necessários.");
   }
   const expiresIn = Number(payload.expires_in);
   if (!Number.isFinite(expiresIn) || expiresIn <= 0 || expiresIn > 31_536_000) {
@@ -96,11 +111,11 @@ async function parseJsonResponse(response, serviceName) {
       throw oauthError(denied ? "BufferOAuthRejectedError" : "BufferUpstreamError", "Buffer recusou a autorização ou renovação do token.");
     }
     if (response.status === 401) throw oauthError("BufferReauthorizationRequiredError", "A autorização Buffer expirou ou foi revogada; reconecte a integração.");
-    if (response.status === 403) throw oauthError("BufferScopeError", "O acesso de leitura de posts foi recusado pelo Buffer.");
+    if (response.status === 403) throw oauthError("BufferScopeError", "O acesso solicitado foi recusado pelo Buffer.");
     throw oauthError("BufferUpstreamError", `A API Buffer respondeu com HTTP ${response.status}.`);
   }
   return result;
 }
 
 
-export { AUTHORIZATION_ENDPOINT, TOKEN_ENDPOINT, GRAPHQL_ENDPOINT, REQUEST_TIMEOUT_MS, ACCESS_TOKEN_SKEW_MS, PAGE_SIZE, MAX_PAGES, MAX_POSTS, ORGANIZATIONS_QUERY, SCHEDULED_POSTS_QUERY, configuredValues, oauthError, safeEqual, validateTokenPayload, parseJsonResponse };
+export { AUTHORIZATION_ENDPOINT, TOKEN_ENDPOINT, GRAPHQL_ENDPOINT, REQUEST_TIMEOUT_MS, ACCESS_TOKEN_SKEW_MS, PAGE_SIZE, MAX_PAGES, MAX_POSTS, REQUIRED_SCOPES, ORGANIZATIONS_QUERY, CHANNELS_QUERY, SCHEDULED_POSTS_QUERY, CREATE_POST_MUTATION, configuredValues, oauthError, safeEqual, validateTokenPayload, parseJsonResponse };
