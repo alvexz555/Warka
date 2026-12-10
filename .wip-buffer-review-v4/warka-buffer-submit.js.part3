@@ -1,0 +1,66 @@
+bloqueio permanece e nada foi enviado.');return {ok:false,error:'storage write failed'};
+    }
+    bufferComposeBlockedIntent=null;if(checkbox)checkbox.checked=false;
+    bufferComposeRenderReconciliation();bufferComposeUpdateControls();
+    bufferComposeSetStatus(current.invalid?'Registro inválido recuperado após verificação manual. Somente novos envios foram liberados; nada foi enviado.':'Verificação manual confirmada. Somente novos envios foram liberados; a tentativa anterior não será reutilizada.');
+    return {ok:true};
+  })).finally(()=>{bufferComposeSubmitting=false;bufferComposeRenderReconciliation();bufferComposeUpdateControls();});
+}
+function bufferComposeInitStorageSync(){
+  if(typeof window!=='undefined'&&typeof window.addEventListener==='function')window.addEventListener('storage',bufferComposeOnStorageChange);
+  bufferComposeRenderReconciliation();
+  bufferComposeGenerationInitPromise=bufferComposeRunWithLock(()=>{
+    const generation=bufferComposeEnsureGenerationUnderLock();
+    if(!generation.ok){if(!bufferComposeBlockedIntent)bufferComposeBlockedIntent={storageError:true};bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus(`${generation.error} Novos envios permanecem bloqueados por segurança.`);return generation;}
+    return generation;
+  });
+}
+function bufferComposeNewIntentId(){
+  if(typeof crypto!=='undefined'&&typeof crypto.randomUUID==='function')return crypto.randomUUID();
+  bufferComposeIntentSequence++;
+  return `${Date.now().toString(36)}-${bufferComposeIntentSequence.toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+}
+function bufferComposeBuildPayload(now=new Date()){
+  const channel=bufferComposeSelectedChannel();
+  const text=bufferComposeElement('buffer-compose-text')?.value;
+  const mode=bufferComposeElement('buffer-compose-mode')?.value;
+  const schedulingType=bufferComposeElement('buffer-compose-scheduling')?.value;
+  if(!channel)return {ok:false,error:'Selecione um canal.'};
+  if(typeof text!=='string'||!text.trim())return {ok:false,error:'Escreva o texto da publicação.'};
+  if(text.length>10000)return {ok:false,error:'O texto excede o limite de 10.000 caracteres.'};
+  if(!['addToQueue','customScheduled'].includes(mode))return {ok:false,error:'Selecione uma forma de agendamento válida.'};
+  if(!['automatic','notification'].includes(schedulingType))return {ok:false,error:'Selecione uma forma de entrega válida.'};
+  const support=bufferComposeTextOnlySupport(channel);
+  if(!support.supported)return {ok:false,error:`Este fluxo publica apenas texto simples; ${support.reason}.`};
+  if(schedulingType==='notification'&&!channel.hasActiveMemberDevice)return {ok:false,error:'Para receber um lembrete, este canal precisa ter um dispositivo ativo no Buffer.'};
+  if(!bufferComposeTextOnlyScheduleSupported(channel,schedulingType))return {ok:false,error:'Este fluxo de texto simples só permite publicação automática neste canal.'};
+  const payload={organizationId:channel.organizationId,channelId:channel.id,text,mode,schedulingType};
+  if(mode==='customScheduled'){
+    const localValue=bufferComposeElement('buffer-compose-datetime')?.value;
+    if(typeof localValue!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(localValue))return {ok:false,error:'Informe uma data e horário local válidos.'};
+    const dueDate=new Date(localValue);
+    if(!Number.isFinite(dueDate.getTime()))return {ok:false,error:'Informe uma data e horário válidos.'};
+    const [datePart,timePart]=localValue.split('T');
+    const [year,month,day]=datePart.split('-').map(Number);const [hour,minute]=timePart.split(':').map(Number);
+    if(dueDate.getFullYear()!==year||dueDate.getMonth()+1!==month||dueDate.getDate()!==day||dueDate.getHours()!==hour||dueDate.getMinutes()!==minute)return {ok:false,error:'A data ou horário local não existe neste fuso.'};
+    if(dueDate.getTime()<=now.getTime())return {ok:false,error:'Escolha uma data e horário futuros.'};
+    payload.dueAt=dueDate.toISOString();
+  }
+  return {ok:true,payload,channel};
+}
+function bufferComposeIsUncertain(error,timedOut){return timedOut||!Number.isFinite(Number(error?.status))||Number(error?.status)>=500||Number(error?.status)===409||Number(error?.status)===408;}
+async function submitBufferCompose(){
+  if(bufferComposeSubmitting)return {ok:false,error:'request already in progress'};
+  bufferComposeSubmitting=true;bufferComposeUpdateControls();
+  return Promise.resolve(bufferComposeGenerationInitPromise).then(()=>bufferComposeRunWithLock(async()=>{
+    const stored=bufferComposeReadUncertainIntent();
+    if(!stored.ok){bufferComposeBlockedIntent=stored.invalid?{invalidRecord:true}:{storageError:true};bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus(`${stored.error} Nenhum novo envio foi iniciado; confirme a verificação manual para recuperar um registro inválido.`);return {ok:false,error:stored.invalid?'invalid safety record':'storage unavailable'};}
+    if(stored.intent){bufferComposeBlockedIntent=stored.intent;bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus('Há uma tentativa Buffer com resultado incerto. Confira-a manualmente no Buffer e confirme a verificação antes de liberar somente novos envios.');return {ok:false,uncertain:true,error:'reconciliation required'};}
+    if(bufferComposeBlockedIntent){bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus('O bloqueio de segurança permanece ativo. Verifique manualmente o Buffer e confirme a reconciliação antes de qualquer novo envio.');return {ok:false,uncertain:true,error:'reconciliation required'};}
+    const generation=bufferComposeEnsureGenerationUnderLock();
+    if(!generation.ok){bufferComposeBlockedIntent={storageError:true};bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus(`${generation.error} Nenhum novo envio foi iniciado.`);return {ok:false,error:'generation unavailable'};}
+    if(!bufferComposeIsConnected())return {ok:false,error:'Buffer not connected'};
+    const confirmation=bufferComposeElement('buffer-compose-confirm');
+    if(!confirmation?.checked){bufferComposeSetStatus('Marque a confirmação explícita antes de enviar.');return {ok:false,error:'confirmation required'};}
+    if(!bufferComposeConfirmedGeneration||bufferComposeConfirmedGeneration!==generation.nonce){
+      confirmation.checked=false;bufferComposeConfirmedGeneration=null;
