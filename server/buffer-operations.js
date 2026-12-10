@@ -68,15 +68,30 @@ export function createBufferOperations({ graphQL, requireConfigured, clock }) {
     return { ...input, organizationId: input.organizationId.trim(), channelId: input.channelId.trim() };
   }
 
+  // Buffer's create_post minimums: Twitter/Mastodon/Threads/Bluesky need text only;
+  // LinkedIn and Substack accept text without assets. This flow sends no assets/metadata,
+  // so services with documented minimum assets or service metadata fail closed.
+  function textOnlyChannelReason(channel) {
+    const service = typeof channel?.service === "string" ? channel.service.toLowerCase() : "";
+    const type = typeof channel?.type === "string" ? channel.type.toLowerCase() : "";
+    const recognizedTextService = ["twitter", "mastodon", "threads", "bluesky", "linkedin", "substack"].includes(service);
+    const recognizedType = type === "profile" || (service === "linkedin" && type === "page");
+    if (recognizedTextService && recognizedType) return null;
+    if (service === "instagram") return "Instagram exige imagem/vídeo e o tipo da publicação em metadados, indisponíveis neste fluxo.";
+    if (service === "tiktok") return "TikTok exige imagem ou vídeo, indisponíveis neste fluxo.";
+    if (service === "pinterest") return "Pinterest exige imagem e seleção do quadro em metadados, indisponíveis neste fluxo.";
+    if (service === "youtube") return "YouTube exige vídeo, título e categoria, indisponíveis neste fluxo.";
+    if (service === "facebook") return "Facebook exige o tipo da publicação em metadados, indisponíveis neste fluxo.";
+    if (service === "googlebusiness") return "Google Business exige o tipo da publicação em metadados, indisponíveis neste fluxo.";
+    return "Este serviço ou tipo de canal não está reconhecido para publicação somente de texto.";
+  }
   function schedulingAllowed(channel, schedulingType) {
-    const service = channel.service.toLowerCase().replace(/[^a-z]/g, "");
-    const type = channel.type.toLowerCase().replace(/[^a-z]/g, "");
-    const instagram = service.includes("instagram");
-    const facebook = service.includes("facebook");
-    if (instagram && type.includes("profile")) return schedulingType === "notification";
-    if (facebook && type.includes("group")) return schedulingType === "notification";
-    if (instagram || service.includes("tiktok") || service.includes("youtube")) return true;
-    return schedulingType === "automatic";
+    const service = channel.service.toLowerCase();
+    const type = channel.type.toLowerCase();
+    if (service === "instagram" && type === "profile") return schedulingType === "notification";
+    if (service === "facebook" && type === "group") return schedulingType === "notification";
+    if (["instagram", "tiktok", "youtube"].includes(service)) return ["automatic", "notification"].includes(schedulingType);
+    return schedulingType === "automatic" && ["twitter", "mastodon", "threads", "bluesky", "linkedin", "substack"].includes(service);
   }
 
   async function createPost(rawInput) {
@@ -96,6 +111,11 @@ export function createBufferOperations({ graphQL, requireConfigured, clock }) {
     if (typeof channel.service !== "string" || typeof channel.type !== "string" ||
         typeof channel.hasActiveMemberDevice !== "boolean") {
       throw oauthError("BufferSchemaError", "Buffer retornou um canal incompleto.");
+    }
+    const textOnlyReason = textOnlyChannelReason(channel);
+    if (textOnlyReason) throw oauthError("BufferInvalidInputError", textOnlyReason);
+    if (input.schedulingType === "notification" && !channel.hasActiveMemberDevice) {
+      throw oauthError("BufferSchedulingUnsupportedError", "Agendamento por notificação exige um dispositivo ativo no Buffer.");
     }
     if (!schedulingAllowed(channel, input.schedulingType)) {
       throw oauthError("BufferSchedulingUnsupportedError", "Tipo de agendamento não compatível com este canal.");
