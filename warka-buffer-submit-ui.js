@@ -1,4 +1,5 @@
 function bufferComposeOnFormChange(event){
+  if(['buffer-compose-channel','buffer-compose-media'].includes(event?.target?.id))bufferComposeClearMedia();
   if(event?.target?.id==='buffer-compose-confirm'){
     bufferComposeObserveConfirmation(event);
   }else{
@@ -20,9 +21,10 @@ function initBufferCompose(){
   const timezone=bufferComposeElement('buffer-compose-timezone');if(timezone)timezone.textContent=`Data e hora serão interpretadas no fuso local deste dispositivo: ${bufferComposeTimezoneLabel()}. O envio à API usa UTC.`;
   const load=bufferComposeElement('buffer-compose-load-channels');if(load)load.addEventListener('click',loadBufferChannels);
   const submit=bufferComposeElement('buffer-compose-submit');if(submit)submit.addEventListener('click',submitBufferCompose);
+  const upload=bufferComposeElement('buffer-compose-media-upload');if(upload)upload.addEventListener('click',uploadBufferComposeMedia);
   const reconcile=bufferComposeElement('buffer-compose-reconcile-button');if(reconcile)reconcile.addEventListener('click',bufferComposeReconcileIntent);
   const reconcileConfirm=bufferComposeElement('buffer-compose-reconcile-confirm');if(reconcileConfirm){reconcileConfirm.addEventListener('input',bufferComposeUpdateControls);reconcileConfirm.addEventListener('change',bufferComposeUpdateControls);}
-  for(const id of ['buffer-compose-channel','buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-confirm']){
+  for(const id of ['buffer-compose-channel','buffer-compose-media','buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-confirm']){
     const field=bufferComposeElement(id);if(field){field.addEventListener('input',bufferComposeOnFormChange);field.addEventListener('change',bufferComposeOnFormChange);}
   }
   const originalState=typeof setBufferState==='function'?setBufferState:null;
