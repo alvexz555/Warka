@@ -12,6 +12,7 @@ import { evaluateOAuthFitness, describeOAuthErrorSafe } from "./oauth-fitness.js
 import { callMetricoolTool, findBrandsTool, requiredToolArguments, hasOAuthCredentials } from "./metricool-tools.js";
 import { registerOAuthRoutes } from "./oauth-routes.js";
 import { registerScheduledPostsRoute } from "./metricool-scheduled-posts.js";
+import { registerMetricoolAnalyticsRoutes } from "./metricool-analytics.js";
 import { createGeminiService } from "./gemini.js";
 import { registerGeminiRoutes } from "./gemini-routes.js";
 import { createBufferIntegration } from "./buffer.js";
@@ -189,6 +190,13 @@ app.get("/api/metricool/brands", requireAdmin, (req, res) =>
 );
 
 registerScheduledPostsRoute({
+  app,
+  requireAdmin,
+  withMetricool,
+  callTool: callMetricoolTool
+});
+
+registerMetricoolAnalyticsRoutes({
   app,
   requireAdmin,
   withMetricool,
