@@ -14,7 +14,15 @@ export function createBufferIntegration({
   let refreshInFlight = null;
 
   function getStore() {
-    if (!storePromise) storePromise = Promise.resolve(storeFactory({ env }));
+    if (!storePromise) {
+      const pending = Promise.resolve().then(() => storeFactory({ env }));
+      storePromise = pending;
+      // A transient initialization failure must not poison this integration forever.
+      // Check identity so an older rejection cannot clear a newer successful attempt.
+      pending.catch(() => {
+        if (storePromise === pending) storePromise = null;
+      });
+    }
     return storePromise;
   }
 
@@ -110,7 +118,11 @@ export function createBufferIntegration({
     }
     const payload = await parseJsonResponse(response, "Buffer token endpoint");
     const tokens = validateTokenPayload(payload, clock());
-    await (await getStore()).update(data => { data.tokens = tokens; });
+    await (await getStore()).update(data => {
+      data.tokens = tokens;
+      // A newly completed OAuth grant is the recovery path for an uncertain rotation.
+      data.refresh_pending = null;
+    });
     return { connected: true };
   }
 
@@ -129,39 +141,68 @@ export function createBufferIntegration({
   async function refreshTokens() {
     const store = await getStore();
     let result = null;
-    // The update is serialized locally and holds a PostgreSQL row lock in production,
-    // so separate workers cannot reuse a single-use refresh token concurrently.
-    await store.update(async data => {
+    let claim = null;
+    // Claim the one-time refresh token durably before any network call. The update's
+    // row/file lock is released before fetch, but serializes claims across processes.
+    await store.update(data => {
       const tokens = data.tokens;
-      if (!tokens?.refresh_token) throw oauthError("BufferReauthorizationRequiredError", "Buffer precisa ser conectado novamente.");
+      if (!tokens?.refresh_token) {
+        throw oauthError("BufferReauthorizationRequiredError", "Buffer precisa ser conectado novamente.");
+      }
       if (Number.isFinite(tokens.expires_at) && tokens.expires_at > clock() + ACCESS_TOKEN_SKEW_MS) {
         result = tokens;
         return;
       }
-      const body = new URLSearchParams({
-        client_id: env.BUFFER_CLIENT_ID.trim(),
-        client_secret: env.BUFFER_CLIENT_SECRET,
-        grant_type: "refresh_token",
-        refresh_token: tokens.refresh_token
-      });
-      let response;
-      try {
-        response = await fetchImpl(TOKEN_ENDPOINT, {
-          method: "POST",
-          headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
-          body,
-          signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
-        });
-      } catch {
-        throw oauthError("BufferUpstreamError", "Não foi possível renovar a autorização Buffer.");
+      if (data.refresh_pending) {
+        throw oauthError("BufferReauthorizationRequiredError", "A renovação Buffer ficou incerta; reconecte a integração para continuar.");
       }
-      const payload = await parseJsonResponse(response, "Buffer token endpoint");
-      // Buffer refresh tokens are single-use. Require the rotated token and persist the full pair before returning.
-      const rotated = validateTokenPayload(payload, clock(), { previousScope: tokens.scope });
-      data.tokens = rotated;
-      result = rotated;
+      claim = {
+        id: randomBytes(16).toString("hex"),
+        tokens: { ...tokens }
+      };
+      data.refresh_pending = { id: claim.id, started_at: clock() };
     });
-    return result;
+    if (result) return result;
+
+    const body = new URLSearchParams({
+      client_id: env.BUFFER_CLIENT_ID.trim(),
+      client_secret: env.BUFFER_CLIENT_SECRET,
+      grant_type: "refresh_token",
+      refresh_token: claim.tokens.refresh_token
+    });
+    let rotated;
+    try {
+      const response = await fetchImpl(TOKEN_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+      const payload = await parseJsonResponse(response, "Buffer token endpoint");
+      // Buffer refresh tokens are single-use; require and validate the full rotated pair.
+      rotated = validateTokenPayload(payload, clock(), { previousScope: claim.tokens.scope });
+    } catch {
+      // The provider may have consumed the old token even if the response was lost,
+      // malformed, or rejected. Keep the durable claim and require a fresh OAuth grant.
+      throw oauthError("BufferReauthorizationRequiredError", "Não foi possível confirmar a renovação Buffer; reconecte a integração antes de tentar novamente.");
+    }
+
+    try {
+      await store.update(data => {
+        // A fresh authorization may have superseded this in-flight refresh. Never let
+        // an old response overwrite credentials from the newer grant.
+        if (data.refresh_pending?.id !== claim.id) {
+          throw oauthError("BufferReauthorizationRequiredError", "A renovação Buffer foi substituída; reconecte a integração se necessário.");
+        }
+        data.tokens = rotated;
+        data.refresh_pending = null;
+      });
+    } catch {
+      // The provider may already have invalidated the old token. If persistence is
+      // uncertain, do not retry it; successful OAuth authorization clears the marker.
+      throw oauthError("BufferReauthorizationRequiredError", "Não foi possível salvar a renovação Buffer; reconecte a integração para continuar.");
+    }
+    return rotated;
   }
 
   async function accessToken() {
