@@ -34,7 +34,7 @@ async function metricoolRequest(path,options={}){
   const data=await response.json().catch(()=>({}));
   if(!response.ok){
     const error=new Error(data.error||'Falha na solicitação (HTTP '+response.status+').');
-    error.status=response.status;error.details=data.details||null;error.connected=data.connected===true;error.diagnostic=data.diagnostic||null;
+    error.status=response.status;error.code=typeof data.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(data.code)?data.code:null;error.details=data.details||null;error.connected=data.connected===true;error.diagnostic=data.diagnostic||null;
     throw error;
   }
   return data;
