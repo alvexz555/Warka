@@ -34,7 +34,7 @@ app.use(express.json({ limit: "1mb" }));
 app.use(cors({
   origin: process.env.WARKA_ALLOWED_ORIGIN || false,
   methods: ["GET", "POST", "OPTIONS"],
-  allowedHeaders: ["Authorization", "Content-Type"]
+  allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key"]
 }));
 app.use("/api/", rateLimit({ windowMs: 60_000, limit: 90 }));
 
