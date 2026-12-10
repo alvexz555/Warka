@@ -1,3 +1,5 @@
+import express from 'express';
+
 function safeFrontendReturnUrl(frontendUrl, frontendOrigin) {
   if (typeof frontendUrl !== "string" || !frontendUrl.trim()) return null;
   try {
@@ -59,7 +61,8 @@ function requireBufferWriteProtection(req, res, next) {
   // Admin credentials are sent explicitly as Bearer headers, never ambient cookies.
   // Require JSON to force browser cross-origin writes through the configured CORS preflight.
   const contentType = req.headers?.["content-type"] || "";
-  if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
+  const mediaUpload = req.path === '/api/buffer/assets';
+  if (!(mediaUpload ? /^application\/octet-stream(?:\s*;|$)/i : /^application\/json(?:\s*;|$)/i).test(contentType)) {
     return res.status(415).json({ error: "json_content_type_required" });
   }
   const origin = req.headers?.origin;
@@ -126,6 +129,19 @@ export function registerBufferRoutes({ app, requireAdmin, buffer, frontendOrigin
     setNoStore(res);
     try {
       return res.json(await buffer.channels());
+    } catch (error) {
+      const [status, code] = publicError(error);
+      return res.status(status).json({ error: code });
+    }
+  });
+
+  app.post('/api/buffer/assets', requireAdmin, requireBufferWriteProtection, express.raw({ type: 'application/octet-stream', limit: '50mb' }), async (req, res) => {
+    setNoStore(res);
+    try {
+      const filename = decodeURIComponent(req.headers['x-buffer-filename'] || '');
+      return res.status(201).json(await buffer.uploadMedia({
+        organizationId: req.headers['x-buffer-organization-id'], kind: req.headers['x-buffer-media-kind'], filename, bytes: req.body
+      }));
     } catch (error) {
       const [status, code] = publicError(error);
       return res.status(status).json({ error: code });
