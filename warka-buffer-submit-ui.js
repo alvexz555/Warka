@@ -19,6 +19,8 @@ function bufferComposeOnFormChange(event){
   bufferComposeUpdateControls();
 }
 function initBufferCompose(){
+  const confirmation=bufferComposeElement('buffer-compose-confirm');if(confirmation)confirmation.checked=false;
+  bufferComposeConfirmedGeneration=null;
   const timezone=bufferComposeElement('buffer-compose-timezone');if(timezone)timezone.textContent=`Data e hora serão interpretadas no fuso local deste dispositivo: ${bufferComposeTimezoneLabel()}. O envio à API usa UTC.`;
   const load=bufferComposeElement('buffer-compose-load-channels');if(load)load.addEventListener('click',loadBufferChannels);
   const submit=bufferComposeElement('buffer-compose-submit');if(submit)submit.addEventListener('click',submitBufferCompose);

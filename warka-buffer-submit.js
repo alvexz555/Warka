@@ -68,7 +68,7 @@ async function submitBufferCompose(){
     let timedOut=false;let timeoutHandle=null;
     if(controller)timeoutHandle=setTimeout(()=>{timedOut=true;controller.abort();},20000);
     try{
-      const options={method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':intentId},body:JSON.stringify(payload)};
+      const options={method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':intentId},body:JSON.stringify({...payload,confirmed:true})};
       if(controller)options.signal=controller.signal;
       const result=await bufferRequest('/api/buffer/posts',options);
       const post=result?.post;
