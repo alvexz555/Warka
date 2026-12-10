@@ -1,0 +1,83 @@
+
+test('fails closed without Web Locks and sends no request',async()=>{
+  const h=createHarness(undefined,new Map(),null);
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='Sem lock';h.elements['buffer-compose-confirm'].checked=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.error,'web locks unavailable');
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+  assert.match(h.elements['buffer-compose-status'].textContent,/Web Locks/);
+});
+
+test('fails closed when storage is inaccessible under the lock',async()=>{
+  const h=createHarness();await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='Storage';h.elements['buffer-compose-confirm'].checked=true;
+  h.storageFaults.get=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.error,'storage unavailable');
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+  assert.equal(h.elements['buffer-compose-reconcile'].hidden,false);
+});
+
+test('offers informed, confirmed recovery for an invalid stored record without publishing',async()=>{
+  const storage=new Map([['warka-buffer-uncertain-intent-v1',JSON.stringify({intentId:'broken'})]]);
+  const h=createHarness(undefined,storage);await loadChannels(h);
+  assert.equal(h.elements['buffer-compose-reconcile'].hidden,false);
+  assert.match(h.elements['buffer-compose-reconcile-details'].textContent,/registro local de segurança está inválido/);
+  assert.equal(h.elements['buffer-compose-reconcile-button'].disabled,true);
+  h.elements['buffer-compose-reconcile-confirm'].checked=true;
+  await h.api.bufferComposeReconcileIntent();
+  assert.equal(JSON.parse(storage.get('warka-buffer-uncertain-intent-v1')).state,'reconciled');
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+  assert.match(h.elements['buffer-compose-status'].textContent,/Registro inválido recuperado após verificação manual/);
+});
+
+
+test('late storage events cannot authorize a stale confirmation after another tab succeeds',async()=>{
+  const storage=new Map();const locks=createLockManager();
+  const first=createHarness(async()=>({post:{id:'first-post',text:'primeira',dueAt:null}}),storage,locks);
+  await loadChannels(first);
+  const second=createHarness(async()=>({post:{id:'must-not-send',text:'segunda',dueAt:null}}),storage,locks);
+  await loadChannels(second);
+  for(const h of [first,second]){h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='Publicação';h.elements['buffer-compose-confirm'].checked=true;}
+  const firstResult=await first.api.submitBufferCompose();
+  assert.equal(firstResult.ok,true);
+  const oldGeneration=JSON.parse(storage.get('warka-buffer-submit-generation-v1')).nonce;
+  assert.ok(oldGeneration);
+  // Deliberately deliver no storage event to the second tab before its stale submit.
+  const stale=await second.api.submitBufferCompose();
+  assert.equal(stale.error,'confirmation stale');
+  assert.equal(second.elements['buffer-compose-confirm'].checked,false);
+  assert.equal(second.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+  assert.equal(first.calls.filter(call=>call.path==='/api/buffer/posts').length,1);
+  assert.notEqual(oldGeneration,second.api.bufferComposeConfirmedGeneration);
+});
+
+test('failed reconciliation verification retains a durable marker and never publishes',async()=>{
+  const key='warka-buffer-uncertain-intent-v1';
+  const intent={intentId:'pending-verification',channel:'Canal',service:'twitter',attemptedAt:'2030-05-02T14:00:00.000Z',scheduledAt:null,mode:'addToQueue'};
+  const storage=new Map([[key,JSON.stringify(intent)]]);
+  const h=createHarness(async()=>{throw new Error('must not publish');},storage);
+  h.storageFaults.failVerifyAfterResolution=true;
+  h.elements['buffer-compose-reconcile-confirm'].checked=true;
+  const result=await h.api.bufferComposeReconcileIntent();
+  assert.equal(result.error,'storage verification failed');
+  assert.equal(JSON.parse(storage.get(key)).state,'reconciled');
+  assert.equal(h.elements['buffer-compose-reconcile'].hidden,false);
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+  const reload=createHarness(async()=>{throw new Error('must not publish');},storage);
+  assert.equal(reload.elements['buffer-compose-reconcile'].hidden,true);
+  assert.equal(reload.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+});
+
+test('manual reconciliation remains blocked when storage cannot be read',async()=>{
+  const key='warka-buffer-uncertain-intent-v1';
+  const storage=new Map([[key,JSON.stringify({intentId:'pending-1',channel:'Canal',service:'twitter',attemptedAt:'2030-05-02T14:00:00.000Z',scheduledAt:null,mode:'addToQueue'})]]);
+  const h=createHarness(undefined,storage);h.storageFaults.get=true;
+  h.elements['buffer-compose-reconcile-confirm'].checked=true;
+  const result=await h.api.bufferComposeReconcileIntent();
+  assert.equal(result.error,'storage unavailable');
+  assert.equal(storage.has(key),true);
+  assert.equal(h.elements['buffer-compose-reconcile'].hidden,false);
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+});
