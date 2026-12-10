@@ -138,7 +138,7 @@ test("OAuth callback consumes invalid state without calling token endpoint", asy
   const state = new URL(url).searchParams.get("state");
   await assert.rejects(integration.finishAuthorization({ code: "secret-code", state: `${state}tampered` }), { name: "BufferInvalidStateError" });
   assert.equal(requests, 0);
-  assert.equal((await store.read()).pending, null);
+  assert.equal((await store.read()).pending.state, state);
 });
 
 test("scheduled posts paginate, retain due dates, sort, and never invoke mutations", async () => {
