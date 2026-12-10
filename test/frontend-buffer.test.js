@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const frontend = readFileSync(new URL('../warka-4.js', import.meta.url), 'utf8');
+const frontend = readFileSync(new URL('../warka-buffer.js', import.meta.url), 'utf8') + '\n' + readFileSync(new URL('../warka-buffer-ui.js', import.meta.url), 'utf8');
 const parserStart = frontend.indexOf('function parseBufferScheduledPosts(');
 const parserEnd = frontend.indexOf('\nfunction bufferSetListMessage(', parserStart);
 assert.ok(parserStart >= 0 && parserEnd > parserStart, 'Buffer schedule parser should exist');
