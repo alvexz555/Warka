@@ -1,10 +1,13 @@
-function safeFrontendReturnUrl(frontendOrigin) {
-  if (typeof frontendOrigin !== "string" || !frontendOrigin.trim()) return null;
+function safeFrontendReturnUrl(frontendUrl, frontendOrigin) {
+  if (typeof frontendUrl !== "string" || !frontendUrl.trim()) return null;
   try {
-    const configured = new URL(frontendOrigin);
+    const configured = new URL(frontendUrl);
+    const allowed = new URL(frontendOrigin);
     if (configured.protocol !== "https:" || configured.username || configured.password ||
-        configured.pathname !== "/" || configured.search || configured.hash) return null;
-    return new URL("/", configured.origin).toString();
+        configured.search || configured.hash || allowed.protocol !== "https:" ||
+        allowed.username || allowed.password || allowed.pathname !== "/" || allowed.search || allowed.hash ||
+        configured.origin !== allowed.origin) return null;
+    return configured.toString();
   } catch {
     return null;
   }
@@ -72,7 +75,7 @@ function requireBufferWriteProtection(req, res, next) {
 }
 
 export function registerBufferRoutes({ app, requireAdmin, buffer, frontendOrigin = process.env.WARKA_ALLOWED_ORIGIN }) {
-  const frontendUrl = safeFrontendReturnUrl(frontendOrigin);
+  const frontendUrl = safeFrontendReturnUrl(process.env.WARKA_FRONTEND_URL || frontendOrigin, frontendOrigin);
   app.get("/api/buffer/status", requireAdmin, async (_req, res) => {
     setNoStore(res);
     try {
