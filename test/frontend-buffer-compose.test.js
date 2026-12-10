@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../warka-buffer-compose.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-intent.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit-lock.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit-ui.js',import.meta.url),'utf8');
+// Browsers parse each script tag separately; concatenation can hide syntax errors.
+const sources=['warka-buffer-compose.js','warka-buffer-intent.js','warka-buffer-submit-lock.js','warka-buffer-submit.js','warka-buffer-submit-ui.js'].map(name=>({name,code:readFileSync(new URL(`../${name}`,import.meta.url),'utf8')}));
 const activeChannels={channels:[
   {id:'ch-1',name:'Conta segura',displayName:'Canal <img src=x>',service:'twitter',type:'profile',hasActiveMemberDevice:true,organizationId:'org-7'},
   {id:'ch-2',name:'Canal sem dispositivo',displayName:'Sem dispositivo',service:'facebook',type:'social',hasActiveMemberDevice:false,organizationId:'org-8'}
@@ -38,7 +39,8 @@ function createHarness(request=async()=>({post:{id:'post-9',text:'texto',dueAt:'
     bufferRequest:async(path,options)=>{calls.push({path,options});return request(path,options);},
     setBufferState(state){context.bufferConnectionState=state;},updateBufferControls(){}
   });
-  vm.runInContext(source+'\nglobalThis.api={loadBufferChannels,submitBufferCompose,bufferComposeBuildPayload,bufferComposeValidateChannels,bufferComposeRenderChannels,bufferComposeReconcileIntent,bufferComposeOnStorageChange,bufferComposeRunWithLock};',context);
+  for(const {name,code} of sources)vm.runInContext(code,context,{filename:name});
+  vm.runInContext('globalThis.api={loadBufferChannels,submitBufferCompose,bufferComposeBuildPayload,bufferComposeValidateChannels,bufferComposeRenderChannels,bufferComposeReconcileIntent,bufferComposeOnStorageChange,bufferComposeRunWithLock};',context);
   return {api:context.api,elements,calls,context,timers,storage,storageFaults,storageListeners,locks};
 }
 async function loadChannels(h){
@@ -46,6 +48,20 @@ async function loadChannels(h){
   h.context.bufferRequest=async(path,options)=>{if(path==='/api/buffer/channels'){h.calls.push({path,options});return activeChannels;}return original(path,options);};
   return h.api.loadBufferChannels();
 }
+
+test('clicking Carregar canais reads channels without sending posts',async()=>{
+  const h=createHarness(async(path)=>{
+    assert.equal(path,'/api/buffer/channels');
+    return activeChannels;
+  });
+  const handlers=h.elements['buffer-compose-load-channels'].listeners.click;
+  assert.equal(handlers?.length,1);
+  await handlers[0]();
+  assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0].path,'/api/buffer/channels');
+  assert.equal(h.calls[0].options,undefined);
+  assert.equal(h.elements['buffer-compose-channel'].children.length,3);
+});
 
 test('renders Buffer channel values as text and marks channels without an active device unavailable',async()=>{
   const h=createHarness();
