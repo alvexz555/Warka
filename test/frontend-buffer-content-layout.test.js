@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
 const layoutContext = vm.createContext({ window: {} });
-for (const file of ['warka-layout-1.js', 'warka-layout-2.js', 'warka-layout-3.js']) {
+for (const file of ['warka-layout-1.js', 'warka-layout-2.js', 'warka-layout-3-prefix.js', 'warka-layout-3.js']) {
   vm.runInContext(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), layoutContext, { filename: file });
 }
 const html = layoutContext.window.warkaLayout;
