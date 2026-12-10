@@ -1,3 +1,4 @@
+function bufferComposeOnFormChange(event){
   if(event?.target?.id==='buffer-compose-confirm'){
     bufferComposeObserveConfirmation(event);
   }else{

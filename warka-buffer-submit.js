@@ -95,4 +95,3 @@ async function submitBufferCompose(){
     }finally{if(timeoutHandle!==null)clearTimeout(timeoutHandle);}
   })).finally(()=>{bufferComposeSubmitting=false;bufferComposeRenderReconciliation();bufferComposeUpdateControls();});
 }
-function bufferComposeOnFormChange(event){
