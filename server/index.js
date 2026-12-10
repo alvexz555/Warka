@@ -14,6 +14,8 @@ import { registerOAuthRoutes } from "./oauth-routes.js";
 import { registerScheduledPostsRoute } from "./metricool-scheduled-posts.js";
 import { createGeminiService } from "./gemini.js";
 import { registerGeminiRoutes } from "./gemini-routes.js";
+import { createBufferIntegration } from "./buffer.js";
+import { registerBufferRoutes } from "./buffer-routes.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
@@ -203,6 +205,12 @@ app.post("/api/metricool/call", requireAdmin, (req, res) => {
     if (!tool) throw new Error("Ferramenta não disponível neste servidor MCP. Atualize a lista de ferramentas e tente novamente.");
     return { ok: true, tool: name, result: await callMetricoolTool(client, tool, args) };
   });
+});
+
+registerBufferRoutes({
+  app,
+  requireAdmin,
+  buffer: createBufferIntegration()
 });
 
 app.listen(port, "0.0.0.0", () => console.log("Warka backend listening on port " + port));
