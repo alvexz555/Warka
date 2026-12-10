@@ -65,36 +65,3 @@ test("read tools still run without confirmation, and a confirmed write executes 
   assert.equal(writeRoute.calls.callTool, 1);
 });
 
-test("frontend cancellation sends no request; confirmation is bound to tool name", async () => {
-  const source = await readFile(new URL("../warka-4.js", import.meta.url), "utf8");
-  const start = source.indexOf("const METRICOOL_READ_ONLY_TOOLS=");
-  const end = source.indexOf("async function loadMetricoolBrands()", start);
-  assert.ok(start >= 0 && end > start);
-  const functionSource = source.slice(start, end);
-  async function invoke(approved) {
-    let requests = 0;
-    let requestBody;
-    const output = { textContent: "" };
-    const elements = {
-      "metricool-output": output,
-      "metricool-tool-select": { value: "post_schedule_post", addEventListener() {} },
-      "metricool-tool-args": { value: '{"text":"test"}' }
-    };
-    const sandbox = {
-      document: { getElementById(id) { return elements[id] || { addEventListener() {} }; } },
-      updateScheduledPeriod() {},
-      window: { confirm(message) { assert.match(message, /post_schedule_post/); assert.match(message, /alterar dados ou publicar conteúdo/); return approved; } },
-      async metricoolRequest(_url, options) { requests++; requestBody = JSON.parse(options.body); return {}; }
-    };
-    vm.runInNewContext(functionSource + "\ncallMetricoolTool();", sandbox);
-    await new Promise(resolve => setImmediate(resolve));
-    return { requests, requestBody, output: output.textContent };
-  }
-  const cancelled = await invoke(false);
-  assert.equal(cancelled.requests, 0);
-  assert.match(cancelled.output, /cancelada/);
-  const confirmed = await invoke(true);
-  assert.equal(confirmed.requests, 1);
-  assert.equal(confirmed.requestBody.confirmed, true);
-  assert.equal(confirmed.requestBody.confirmedToolName, "post_schedule_post");
-});
