@@ -15,7 +15,7 @@ class FakeElement{
     this.disabled=false;this._checked=false;this.hidden=false;this.style={};this.listeners={};this.dataset={};
   }
   get checked(){return this._checked;}
-  set checked(value){const changed=this._checked!==!!value;this._checked=!!value;if(changed&&this._checked&&this.listeners.change)for(const fn of this.listeners.change)fn({target:this});}
+  set checked(value){const changed=this._checked!==!!value;this._checked=!!value;if(changed&&this._checked&&this.listeners.change)for(const fn of this.listeners.change)fn({target:this,isTrusted:true});}
   replaceChildren(...children){this.children=[...children];if(this.id==='buffer-compose-channel')this.value='';}
   appendChild(child){this.children.push(child);return child;}
   addEventListener(name,fn){(this.listeners[name]||=[]).push(fn);}
@@ -25,8 +25,9 @@ function createLockManager(){
   return {request(name,options,callback){assert.equal(name,'warka-buffer-compose-submit-v1');assert.equal(options.ifAvailable,true);if(held)return Promise.resolve(callback(null));held=true;return Promise.resolve().then(()=>callback({name})).finally(()=>{held=false;});}};
 }
 const ids=['buffer-compose-status','buffer-compose-load-channels','buffer-compose-channel','buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-datetime-wrap','buffer-compose-timezone','buffer-compose-delivery-note','buffer-compose-confirm','buffer-compose-submit','buffer-compose-reconcile','buffer-compose-reconcile-details','buffer-compose-reconcile-confirm','buffer-compose-reconcile-button'];
-function createHarness(request=async()=>({post:{id:'post-9',text:'texto',dueAt:'2030-05-02T14:30:00.000Z'}}),storage=new Map(),locks=createLockManager()){
+function createHarness(request=async()=>({post:{id:'post-9',text:'texto',dueAt:'2030-05-02T14:30:00.000Z'}}),storage=new Map(),locks=createLockManager(),restoredConfirmation=false){
   const elements=Object.fromEntries(ids.map(id=>[id,new FakeElement(id)]));
+  if(restoredConfirmation)elements['buffer-compose-confirm']._checked=true;
   const calls=[];const timers=[];const storageListeners=[];const storageFaults={get:false,set:false,remove:false,failVerifyAfterResolution:false,resolutionWritten:false};
   const storageApi={getItem(key){if(storageFaults.get)throw new Error('storage read blocked');if(key==='warka-buffer-uncertain-intent-v1'&&storageFaults.failVerifyAfterResolution&&storageFaults.resolutionWritten){storageFaults.resolutionWritten=false;throw new Error('verification read failed');}return storage.has(key)?storage.get(key):null;},setItem(key,value){if(storageFaults.set)throw new Error('storage write blocked');storage.set(key,String(value));if(key==='warka-buffer-uncertain-intent-v1'&&storageFaults.failVerifyAfterResolution&&JSON.parse(String(value)).state==='reconciled')storageFaults.resolutionWritten=true;},removeItem(key){if(storageFaults.remove)throw new Error('storage remove blocked');storage.delete(key);}};
   const document={getElementById:id=>elements[id]||null,createElement:tag=>new FakeElement(tag)};
@@ -46,6 +47,26 @@ async function loadChannels(h){
   h.context.bufferRequest=async(path,options)=>{if(path==='/api/buffer/channels'){h.calls.push({path,options});return activeChannels;}return original(path,options);};
   return h.api.loadBufferChannels();
 }
+
+test('requires a fresh trusted checkbox action and sends confirmation only for that submit',async()=>{
+  const h=createHarness(undefined,undefined,undefined,true);
+  assert.equal(h.elements['buffer-compose-confirm'].checked,false,'a browser-restored checkbox must be cleared at initialization');
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Olá';
+  const checkbox=h.elements['buffer-compose-confirm'];
+  checkbox._checked=true;
+  h.context.bufferComposeObserveConfirmation({target:checkbox,isTrusted:false});
+  assert.equal(checkbox.checked,false,'synthetic confirmation must be ignored');
+  const rejected=await h.api.submitBufferCompose();
+  assert.equal(rejected.error,'confirmation required');
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+  checkbox.checked=true;
+  const accepted=await h.api.submitBufferCompose();
+  assert.equal(accepted.ok,true);
+  const post=h.calls.find(call=>call.path==='/api/buffer/posts');
+  assert.equal(JSON.parse(post.options.body).confirmed,true);
+});
 
 test('shows uncertain connection failures without asking the user to retry',async()=>{
   const h=createHarness(async()=>{throw new Error('socket closed');});

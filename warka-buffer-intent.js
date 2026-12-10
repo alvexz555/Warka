@@ -117,6 +117,7 @@ function bufferComposeOnStorageChange(event){
 function bufferComposeObserveConfirmation(event){
   const checkbox=bufferComposeElement('buffer-compose-confirm');
   if(!checkbox?.checked){bufferComposeConfirmedGeneration=null;bufferComposeUpdateControls();return;}
+  if(event?.isTrusted!==true){checkbox.checked=false;bufferComposeConfirmedGeneration=null;bufferComposeUpdateControls();return;}
   const generation=bufferComposeReadGeneration();
   if(!generation.ok){checkbox.checked=false;bufferComposeConfirmedGeneration=null;bufferComposeSetStatus(`${generation.error} A confirmação foi desmarcada; aguarde a inicialização segura e confirme novamente.`);bufferComposeUpdateControls();return;}
   bufferComposeConfirmedGeneration=generation.nonce;

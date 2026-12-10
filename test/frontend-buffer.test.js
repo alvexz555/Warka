@@ -68,13 +68,14 @@ test('renders Buffer text through safe text nodes in both separate views', () =>
 
 test('adds a distinct read-only Buffer module and overview without changing Metricool sources', () => {
   const layoutContext = vm.createContext({ window: {} });
-  for (const file of ['warka-layout-1.js', 'warka-layout-2.js', 'warka-layout-3.js']) {
+  for (const file of ['warka-layout-1.js', 'warka-layout-2.js', 'warka-layout-3-prefix.js', 'warka-layout-3.js']) {
     vm.runInContext(readFileSync(new URL(`../${file}`, import.meta.url), 'utf8'), layoutContext);
   }
   const layout = layoutContext.window.warkaLayout;
   assert.match(layout, /Publicações agendadas · Buffer/);
   assert.match(layout, /id="buffer-integration-list"/);
   assert.match(layout, /id="buffer-overview-list"/);
+  assert.match(layout, /id="buffer-connectors-status-badge"/);
   assert.match(layout, /somente leitura/);
   assert.match(frontend, /bufferRequest\('\/api\/buffer\/status'\)/);
   assert.match(frontend, /bufferRequest\('\/api\/buffer\/connect'/);
@@ -87,7 +88,7 @@ test('shows reauthorization-required status and lets the user reconnect Buffer w
     '\nglobalThis.testUI={refreshBufferStatus,connectBuffer,get state(){return bufferConnectionState;}};';
   const ids = [
     'buffer-overview-connect','buffer-integration-connect','buffer-overview-load','buffer-integration-load',
-    'buffer-overview-badge','buffer-integration-badge','buffer-overview-note','buffer-integration-note',
+    'buffer-overview-badge','buffer-integration-badge','buffer-connectors-status-badge','buffer-overview-note','buffer-integration-note',
     'buffer-overview-list','buffer-integration-list'
   ];
   const document = fakeDocument(ids);
@@ -116,6 +117,7 @@ test('shows reauthorization-required status and lets the user reconnect Buffer w
   const result = await context.testUI.refreshBufferStatus();
   assert.equal(result.state, 'reauthorization-required');
   assert.equal(context.testUI.state, 'reauthorization-required');
+  assert.equal(document.elements['buffer-connectors-status-badge'].textContent, 'Reconexão necessária');
   assert.equal(document.elements['buffer-overview-badge'].textContent, 'Reconexão necessária');
   assert.match(document.elements['buffer-integration-note'].textContent, /Reconecte/);
   for (const id of ['buffer-overview-connect','buffer-integration-connect']) {
@@ -130,4 +132,50 @@ test('shows reauthorization-required status and lets the user reconnect Buffer w
     { path: '/api/buffer/status', method: 'GET' },
     { path: '/api/buffer/connect', method: 'POST' }
   ]);
+});
+
+
+test('overview Buffer badge follows verified status without claiming access was tested', async () => {
+  async function verify(response, expectedState, expectedLabel) {
+    const uiSource = readFileSync(new URL('../warka-buffer-ui.js', import.meta.url), 'utf8') +
+      '\nglobalThis.testUI={refreshBufferStatus,get state(){return bufferConnectionState;}};';
+    const ids = [
+      'buffer-overview-connect','buffer-integration-connect','buffer-overview-load','buffer-integration-load',
+      'buffer-overview-badge','buffer-integration-badge','buffer-connectors-status-badge','buffer-overview-note','buffer-integration-note',
+      'buffer-overview-list','buffer-integration-list'
+    ];
+    const document = fakeDocument(ids);
+    const context = vm.createContext({
+      document,
+      adminTokenInput: { value: '', addEventListener() {} },
+      apiBaseInput: { addEventListener() {} },
+      sessionStorage: { getItem() { return null; } },
+      window: { location: { assign() {} } }, URL,
+      bufferRequest: async path => {
+        assert.equal(path, '/api/buffer/status');
+        if (response instanceof Error) throw response;
+        return response;
+      },
+      bufferSetListMessage(rootId, message) { document.getElementById(rootId).textContent = message; }
+    });
+    vm.runInContext(uiSource, context);
+    const result = await context.testUI.refreshBufferStatus();
+    assert.equal(context.testUI.state, expectedState);
+    assert.equal(document.elements['buffer-connectors-status-badge'].textContent, expectedLabel);
+    assert.equal(document.elements['buffer-overview-badge'].textContent, expectedLabel);
+    assert.equal(document.elements['buffer-integration-badge'].textContent, expectedLabel);
+    return { result, document };
+  }
+
+  const connected = await verify({ connected: true, configured: true }, 'connected', 'Autorização salva');
+  assert.equal(connected.result.ok, true);
+  assert.match(connected.document.elements['buffer-overview-note'].textContent, /confirmar se o acesso/);
+
+  const disconnected = await verify({ connected: false, configured: true }, 'disconnected', 'Desconectado');
+  assert.equal(disconnected.result.ok, true);
+  assert.match(disconnected.document.elements['buffer-overview-note'].textContent, /Conecte para consultar/);
+
+  const failed = await verify(new Error('backend unavailable'), 'error', 'Erro');
+  assert.equal(failed.result.ok, false);
+  assert.match(failed.document.elements['buffer-overview-note'].textContent, /Não foi possível verificar/);
 });

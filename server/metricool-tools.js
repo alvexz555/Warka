@@ -1,3 +1,22 @@
+// These exact tool names are documented as read-only by Metricool. Any new,
+// renamed, or unknown tool must remain confirmation-gated until independently reviewed.
+export const METRICOOL_READ_ONLY_TOOLS = Object.freeze(["get_brands", "getScheduledPosts", "get_scheduled_posts"]);
+const metricoolReadOnlyToolNames = new Set(METRICOOL_READ_ONLY_TOOLS);
+
+export function isMetricoolReadOnlyTool(name) {
+  return typeof name === "string" && metricoolReadOnlyToolNames.has(name);
+}
+
+export function assertMetricoolToolConfirmation({ name, confirmed, confirmedToolName }) {
+  if (isMetricoolReadOnlyTool(name)) return;
+  if (confirmed === true && confirmedToolName === name) return;
+  const error = new Error(`Confirmação explícita necessária para executar a ferramenta Metricool "${name}".`);
+  error.name = "MetricoolToolConfirmationRequiredError";
+  error.status = 403;
+  error.code = "METRICOOL_TOOL_CONFIRMATION_REQUIRED";
+  throw error;
+}
+
 export function extractMcpError(result) {
   if (!result?.isError) return null;
   const messages = Array.isArray(result.content)

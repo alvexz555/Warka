@@ -10,6 +10,7 @@ import { createMetricoolOAuthProvider } from "./metricool-oauth.js";
 import { createMetricoolSessionManager } from "./metricool-session.js";
 import { evaluateOAuthFitness, describeOAuthErrorSafe } from "./oauth-fitness.js";
 import { callMetricoolTool, findBrandsTool, requiredToolArguments, hasOAuthCredentials } from "./metricool-tools.js";
+import { registerMetricoolCallRoute } from "./metricool-call-route.js";
 import { registerOAuthRoutes } from "./oauth-routes.js";
 import { registerScheduledPostsRoute } from "./metricool-scheduled-posts.js";
 import { createGeminiService } from "./gemini.js";
@@ -195,18 +196,7 @@ registerScheduledPostsRoute({
   callTool: callMetricoolTool
 });
 
-app.post("/api/metricool/call", requireAdmin, (req, res) => {
-  const { name, arguments: args = {} } = req.body || {};
-  if (typeof name !== "string" || !args || typeof args !== "object" || Array.isArray(args)) {
-    return res.status(400).json({ error: "Nome e argumentos inválidos." });
-  }
-  return withMetricool(req, res, async client => {
-    const { tools = [] } = await client.listTools();
-    const tool = tools.find(item => item.name === name);
-    if (!tool) throw new Error("Ferramenta não disponível neste servidor MCP. Atualize a lista de ferramentas e tente novamente.");
-    return { ok: true, tool: name, result: await callMetricoolTool(client, tool, args) };
-  });
-});
+registerMetricoolCallRoute({ app, requireAdmin, withMetricool, callTool: callMetricoolTool });
 
 registerBufferRoutes({
   app,
