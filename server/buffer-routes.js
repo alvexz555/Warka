@@ -25,9 +25,33 @@ function publicError(error) {
     BufferGraphQLError: [502, "buffer_query_failed"],
     BufferSchemaError: [502, "buffer_response_invalid"],
     BufferPaginationError: [502, "buffer_pagination_invalid"],
-    BufferUpstreamError: [502, "buffer_unavailable"]
+    BufferUpstreamError: [502, "buffer_unavailable"],
+    BufferInvalidInputError: [400, "invalid_post_input"],
+    BufferChannelNotFoundError: [404, "channel_unavailable"],
+    BufferSchedulingUnsupportedError: [422, "scheduling_type_unsupported"],
+    BufferWriteFailedError: [502, "post_creation_failed"],
+    BufferWriteIndeterminateError: [502, "write_result_indeterminate"]
   };
   return mapping[error?.name] || [500, "buffer_internal_error"];
+}
+
+function requireBufferWriteProtection(req, res, next) {
+  // Admin credentials are sent explicitly as Bearer headers, never ambient cookies.
+  // Require JSON to force browser cross-origin writes through the configured CORS preflight.
+  const contentType = req.headers?.["content-type"] || "";
+  if (!/^application\/json(?:\s*;|$)/i.test(contentType)) {
+    return res.status(415).json({ error: "json_content_type_required" });
+  }
+  const origin = req.headers?.origin;
+  const fetchSite = req.headers?.["sec-fetch-site"];
+  if (!origin && fetchSite !== "same-origin") return res.status(403).json({ error: "csrf_rejected" });
+  if (origin) {
+    const allowedOrigin = process.env.WARKA_ALLOWED_ORIGIN;
+    let normalized = null;
+    try { normalized = new URL(allowedOrigin).origin; } catch {}
+    if (!normalized || origin !== normalized) return res.status(403).json({ error: "csrf_rejected" });
+  }
+  return next();
 }
 
 export function registerBufferRoutes({ app, requireAdmin, buffer }) {
@@ -40,7 +64,7 @@ export function registerBufferRoutes({ app, requireAdmin, buffer }) {
     }
   });
 
-  app.post("/api/buffer/connect", requireAdmin, async (_req, res) => {
+  app.post("/api/buffer/connect", requireAdmin, requireBufferWriteProtection, async (_req, res) => {
     setNoStore(res);
     try {
       return res.json(await buffer.startAuthorization());
@@ -76,6 +100,26 @@ export function registerBufferRoutes({ app, requireAdmin, buffer }) {
       return res.status(200).type("html").send(callbackHtml(success));
     });
   }
+
+  app.get("/api/buffer/channels", requireAdmin, async (_req, res) => {
+    setNoStore(res);
+    try {
+      return res.json(await buffer.channels());
+    } catch (error) {
+      const [status, code] = publicError(error);
+      return res.status(status).json({ error: code });
+    }
+  });
+
+  app.post("/api/buffer/posts", requireAdmin, requireBufferWriteProtection, async (req, res) => {
+    setNoStore(res);
+    try {
+      return res.status(201).json(await buffer.createPost(req.body));
+    } catch (error) {
+      const [status, code] = publicError(error);
+      return res.status(status).json({ error: code });
+    }
+  });
 
   app.get("/api/buffer/scheduled", requireAdmin, async (_req, res) => {
     setNoStore(res);
