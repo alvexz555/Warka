@@ -29,9 +29,9 @@ function setBufferState(state,message){
     unknown:['Aguardando autenticação','Informe o token administrativo Warka para verificar o Buffer.']
   };
   const [label,defaultMessage]=details[state]||details.error;
-  for(const [badgeId,noteId] of [['buffer-overview-badge','buffer-overview-note'],['buffer-integration-badge','buffer-integration-note']]){
+  for(const [badgeId,noteId] of [['buffer-overview-badge','buffer-overview-note'],['buffer-integration-badge','buffer-integration-note'],['buffer-connectors-status-badge',null]]){
     const badge=document.getElementById(badgeId);if(badge){badge.textContent=label;badge.className=state==='connected'?'tag good':state==='error'?'tag warn':state==='loading'?'tag':'tag warn';}
-    const note=document.getElementById(noteId);if(note)note.textContent=message||defaultMessage;
+    const note=noteId&&document.getElementById(noteId);if(note)note.textContent=message||defaultMessage;
   }
   updateBufferControls();
 }
