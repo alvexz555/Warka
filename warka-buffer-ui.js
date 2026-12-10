@@ -7,7 +7,11 @@ let bufferStatusRequestId=0;
 function updateBufferControls(){
   const busy=bufferStatusLoading||bufferConnectLoading;
   for(const id of ['buffer-overview-connect','buffer-integration-connect']){
-    const button=document.getElementById(id);if(button)button.disabled=busy||bufferConfigured===false||bufferConnectionState==='unknown';
+    const button=document.getElementById(id);if(button){
+      button.disabled=busy||bufferConfigured===false||bufferConnectionState==='unknown';
+      if(bufferConnectionState==='reauthorization-required')button.textContent='Reconectar Buffer';
+      else if(bufferConnectionState!=='loading')button.textContent='Conectar Buffer';
+    }
   }
   for(const id of ['buffer-overview-load','buffer-integration-load']){
     const button=document.getElementById(id);if(button)button.disabled=bufferConnectionState!=='connected'||bufferStatusLoading||bufferPostsLoading;
@@ -19,6 +23,7 @@ function setBufferState(state,message){
     loading:['Verificando…','Consultando o estado do Buffer…'],
     'not-configured':['Não configurado','Buffer não configurado no servidor Warka. A integração precisa ser configurada no servidor antes da conexão.'],
     disconnected:['Desconectado','Buffer está configurado, mas não conectado. Conecte para consultar as publicações agendadas.'],
+    'reauthorization-required':['Reconexão necessária','A renovação do Buffer ficou incerta e o token de acesso não pode mais ser usado. Reconecte para retomar as consultas.'],
     connected:['Autorização salva','Autorização armazenada. Consulte os agendamentos para confirmar se o acesso ao Buffer funciona.'],
     error:['Erro','Não foi possível verificar o estado do Buffer. Confira a URL e a autenticação administrativa e tente novamente.'],
     unknown:['Aguardando autenticação','Informe o token administrativo Warka para verificar o Buffer.']
@@ -43,16 +48,20 @@ async function refreshBufferStatus(){
   try{
     const data=await bufferRequest('/api/buffer/status');
     if(requestId!==bufferStatusRequestId)return {ok:false,stale:true};
-    if(typeof data?.connected!=='boolean'||typeof data?.configured!=='boolean'||(data.connected&&!data.configured)){
+    if(typeof data?.connected!=='boolean'||typeof data?.configured!=='boolean'||(data.connected&&!data.configured)||
+       (data.reauthorizationRequired!==undefined&&typeof data.reauthorizationRequired!=='boolean')||
+       (data.reauthorizationRequired===true&&(data.connected||!data.configured))){
       bufferConfigured=null;setBufferState('error','A resposta do Buffer não contém um estado de conexão reconhecível.');
       bufferSetListMessage('buffer-overview-list','Estado do Buffer inválido; consulte novamente antes de carregar publicações.');
       bufferSetListMessage('buffer-integration-list','Estado do Buffer inválido; consulte novamente antes de carregar publicações.');
       return {ok:false,error:'invalid status'};
     }
     bufferConfigured=data.configured;
-    const state=!data.configured?'not-configured':data.connected?'connected':'disconnected';
+    const state=!data.configured?'not-configured':data.reauthorizationRequired===true?'reauthorization-required':data.connected?'connected':'disconnected';
     setBufferState(state);
-    const prompt=state==='connected'?'Clique em “Consultar agendamentos” para carregar os dados atuais do Buffer.':state==='disconnected'?'Conecte o Buffer para consultar publicações agendadas.':'Configure o Buffer no servidor Warka para habilitar a conexão.';
+    const prompt=state==='connected'?'Clique em “Consultar agendamentos” para carregar os dados atuais do Buffer.':
+      state==='reauthorization-required'?'Reconexão necessária: reconecte o Buffer para voltar a consultar publicações agendadas.':
+      state==='disconnected'?'Conecte o Buffer para consultar publicações agendadas.':'Configure o Buffer no servidor Warka para habilitar a conexão.';
     bufferSetListMessage('buffer-overview-list',prompt);
     bufferSetListMessage('buffer-integration-list',prompt);
     return {ok:true,state};
