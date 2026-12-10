@@ -9,11 +9,12 @@ function bufferComposeOnFormChange(event){
   const delivery=bufferComposeElement('buffer-compose-scheduling');
   const note=bufferComposeElement('buffer-compose-delivery-note');
   if(delivery&&note){
+    const channel=bufferComposeSelectedChannel();
+    const instagram=channel?.service?.toLowerCase()==='instagram';
+    const personal=instagram&&channel?.type?.toLowerCase()==='profile';
     if(delivery.value==='notification'){
-      const channel=bufferComposeSelectedChannel();
-      const support=bufferComposeTextOnlySupport(channel);
-      note.textContent=support.supported?'Este fluxo só agenda automaticamente para canais de texto simples; lembretes não estão disponíveis para estes canais.':'Lembretes exigem um canal compatível e um dispositivo ativo; os canais que exigem mídia/metadados não podem ser usados neste fluxo.';
-    }else note.textContent='O Buffer tentará publicar automaticamente no horário escolhido. Canais com publicação por notificação precisam de dispositivo ativo; esse requisito não se aplica ao agendamento automático.';
+      note.textContent=instagram?'O Buffer enviará um lembrete ao dispositivo conectado para você concluir a publicação.':'Lembretes não estão disponíveis para este canal neste fluxo.';
+    }else note.textContent=personal?'Para conta pessoal do Instagram, selecione Notificação manual e use um dispositivo conectado ao Buffer.':'O Buffer tentará publicar automaticamente no horário escolhido.';
   }
   bufferComposeUpdateControls();
 }
