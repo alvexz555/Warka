@@ -1,0 +1,75 @@
+or" });
+  assert.equal(calls, 1);
+});
+
+test("claim persistence failure prevents the external refresh call", async () => {
+  const base = memoryStore();
+  const store = {
+    read: () => base.read(),
+    update: async () => { throw new Error("claim could not be persisted"); }
+  };
+  let calls = 0;
+  const buffer = integration(store, async () => { calls++; return tokenResponse(); });
+  await assert.rejects(buffer.scheduledPosts(), /claim could not be persisted/);
+  assert.equal(calls, 0);
+});
+
+test("successful fresh authorization clears a stranded refresh claim", async () => {
+  const store = memoryStore({
+    version: 1,
+    tokens: expiredTokens(),
+    pending: null,
+    refresh_pending: { id: "abandoned-claim", started_at: NOW - 1000 }
+  });
+  const buffer = integration(store, async url => {
+    assert.equal(String(url), "https://auth.buffer.com/token");
+    return tokenResponse("ACCESS-AUTHORIZED", "REFRESH-AUTHORIZED");
+  });
+  const { url } = await buffer.startAuthorization();
+  const state = new URL(url).searchParams.get("state");
+  assert.deepEqual(await buffer.finishAuthorization({ code: "authorization-code", state }), { connected: true });
+  const saved = await store.read();
+  assert.equal(saved.tokens.refresh_token, "REFRESH-AUTHORIZED");
+  assert.equal(saved.refresh_pending, null);
+});
+
+test("refresh response that repeats the single-use token is rejected and preserves the claim", async () => {
+  const store = memoryStore();
+  const calls = [];
+  const buffer = integration(store, async url => {
+    calls.push(String(url));
+    if (String(url) === "https://auth.buffer.com/token") return tokenResponse("ACCESS-ROTATED", "REFRESH-OLD");
+    throw new Error("GraphQL must not run after an unsafe rotation response");
+  });
+
+  await assert.rejects(buffer.scheduledPosts(), { name: "BufferReauthorizationRequiredError" });
+  const saved = await store.read();
+  assert.ok(saved.refresh_pending?.id, "uncertain refresh claim must remain durable");
+  assert.equal(saved.tokens.refresh_token, "REFRESH-OLD");
+  assert.deepEqual(calls, ["https://auth.buffer.com/token"]);
+  const status = await buffer.status();
+  assert.equal(status.connected, false);
+  assert.equal(status.reauthorizationRequired, true);
+  assert.equal(JSON.stringify(status).includes("REFRESH-OLD"), false);
+  assert.equal(JSON.stringify(status).includes("ACCESS-OLD"), false);
+});
+
+test("valid access token remains usable without attempting refresh", async () => {
+  const store = memoryStore({
+    version: 1,
+    tokens: { ...expiredTokens(), expires_at: NOW + 3_600_000 },
+    pending: null,
+    refresh_pending: { id: "old-uncertain-claim", started_at: NOW - 1000 }
+  });
+  const calls = [];
+  const buffer = integration(store, async url => {
+    calls.push(String(url));
+    return graphResponse();
+  });
+  assert.deepEqual(await buffer.scheduledPosts(), { posts: [], truncated: false });
+  assert.deepEqual(calls, ["https://api.buffer.com"]);
+  const status = await buffer.status();
+  assert.equal(status.connected, true);
+  assert.equal(status.reauthorizationRequired, false);
+  assert.equal(JSON.stringify(status).includes("REFRESH-OLD"), false);
+});
