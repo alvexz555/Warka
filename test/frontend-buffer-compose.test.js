@@ -139,3 +139,26 @@ test('timeout is surfaced as an uncertain result and never suggests resending',a
   assert.match(h.elements['buffer-compose-status'].textContent,/não reenvie/);
   assert.doesNotMatch(h.elements['buffer-compose-status'].textContent,/tente novamente/);
 });
+
+
+test('HTTP 502 is treated as an indeterminate write, not a safe rejection',async()=>{
+  const h=createHarness(async()=>{const e=new Error('write_result_indeterminate');e.status=502;throw e;});
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Olá';
+  h.elements['buffer-compose-confirm'].checked=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.uncertain,true);
+  assert.match(h.elements['buffer-compose-status'].textContent,/não reenvie/);
+});
+
+test('queue accepts a successful post without an assigned time',async()=>{
+  const h=createHarness(async()=>({post:{id:'post-10',text:'Olá',dueAt:null}}));
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';
+  h.elements['buffer-compose-text'].value='Olá';
+  h.elements['buffer-compose-confirm'].checked=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.ok,true);
+  assert.match(h.elements['buffer-compose-status'].textContent,/horário ainda não definido/);
+});
