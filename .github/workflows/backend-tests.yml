@@ -19,12 +19,8 @@ jobs:
         shell: bash
         run: |
           set +e
-          test_status=0
-          for i in 1 2 3; do
-            npm test > "$RUNNER_TEMP/npm-test-output.txt" 2>&1
-            test_status=$?
-            [ "$test_status" -eq 0 ] || break
-          done
+          npm test 2>&1 | tee "$RUNNER_TEMP/npm-test-output.txt"
+          test_status=${PIPESTATUS[0]}
           if [ "$test_status" -eq 0 ]; then
             echo "npm test passed: all tests successful."
             exit 0
