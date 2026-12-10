@@ -15,7 +15,7 @@ class FakeElement{
     this.disabled=false;this._checked=false;this.hidden=false;this.style={};this.listeners={};this.dataset={};
   }
   get checked(){return this._checked;}
-  set checked(value){const changed=this._checked!==!!value;this._checked=!!value;if(changed&&this._checked&&this.listeners.change)for(const fn of this.listeners.change)fn({target:this});}
+  set checked(value){const changed=this._checked!==!!value;this._checked=!!value;if(changed&&this._checked&&this.listeners.change)for(const fn of this.listeners.change)fn({target:this,isTrusted:true});}
   replaceChildren(...children){this.children=[...children];if(this.id==='buffer-compose-channel')this.value='';}
   appendChild(child){this.children.push(child);return child;}
   addEventListener(name,fn){(this.listeners[name]||=[]).push(fn);}
