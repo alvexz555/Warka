@@ -52,7 +52,13 @@ function publicError(error) {
     BufferWriteFailedError: [502, "post_creation_failed"],
     BufferWriteIndeterminateError: [502, "write_result_indeterminate"],
     BufferIntentConflictError: [409, "idempotency_key_conflict"],
-    BufferIntentAlreadyUsedError: [409, "idempotency_key_already_used"]
+    BufferIntentAlreadyUsedError: [409, "idempotency_key_already_used"],
+    BufferAnalyticsNotConfiguredError: [503, "not_configured"],
+    BufferAnalyticsInvalidInputError: [400, "invalid_analytics_input"],
+    BufferAnalyticsChannelNotFoundError: [404, "channel_unavailable"],
+    BufferAnalyticsAccessError: [502, "buffer_access_denied"],
+    BufferAnalyticsUpstreamError: [502, "buffer_unavailable"],
+    BufferAnalyticsSchemaError: [502, "buffer_response_invalid"]
   };
   return mapping[error?.name] || [500, "buffer_internal_error"];
 }
@@ -77,7 +83,7 @@ function requireBufferWriteProtection(req, res, next) {
   return next();
 }
 
-export function registerBufferRoutes({ app, requireAdmin, buffer, frontendOrigin = process.env.WARKA_ALLOWED_ORIGIN }) {
+export function registerBufferRoutes({ app, requireAdmin, buffer, analytics = null, frontendOrigin = process.env.WARKA_ALLOWED_ORIGIN }) {
   const frontendUrl = safeFrontendReturnUrl(process.env.WARKA_FRONTEND_URL || frontendOrigin, frontendOrigin);
   app.get("/api/buffer/status", requireAdmin, async (_req, res) => {
     setNoStore(res);
@@ -129,6 +135,25 @@ export function registerBufferRoutes({ app, requireAdmin, buffer, frontendOrigin
     setNoStore(res);
     try {
       return res.json(await buffer.channels());
+    } catch (error) {
+      const [status, code] = publicError(error);
+      return res.status(status).json({ error: code });
+    }
+  });
+
+  app.get("/api/buffer/analytics", requireAdmin, async (req, res) => {
+    setNoStore(res);
+    const params = req.query || {};
+    const allowed = new Set(["organizationId", "channelId", "startDateTime", "endDateTime"]);
+    if (Object.keys(params).some(key => !allowed.has(key)) ||
+        Object.values(params).some(value => typeof value !== "string")) {
+      return res.status(400).json({ error: "invalid_analytics_input" });
+    }
+    if (!analytics || typeof analytics.getMetrics !== "function") {
+      return res.status(503).json({ error: "not_configured" });
+    }
+    try {
+      return res.json(await analytics.getMetrics(params));
     } catch (error) {
       const [status, code] = publicError(error);
       return res.status(status).json({ error: code });
