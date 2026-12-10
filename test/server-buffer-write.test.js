@@ -24,7 +24,7 @@ function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-function channel(id, service = "tiktok", type = "profile", extra = {}) {
+function channel(id, service = "twitter", type = "profile", extra = {}) {
   return { id, name: `${service} channel`, displayName: `${service} display`, service, type, hasActiveMemberDevice: true, ...extra };
 }
 
@@ -64,7 +64,7 @@ test("channels aggregates documented fields by organization, without trusting cl
   const result = await integration.channels();
   assert.deepEqual(result.channels.map(item => item.organizationId), ["org-a", "org-a", "org-a", "org-b"]);
   assert.deepEqual(result.channels[0], {
-    id: "ch-tiktok", name: "tiktok channel", displayName: "tiktok display", service: "tiktok", type: "profile",
+    id: "ch-tiktok", name: "twitter channel", displayName: "twitter display", service: "twitter", type: "profile",
     hasActiveMemberDevice: true, organizationId: "org-a"
   });
   assert.equal(calls.filter(call => call.request.query.includes("WarkaBufferChannels")).length, 2);
@@ -86,17 +86,17 @@ test("custom schedule validates organization-scoped channel and calls createPost
   });
 });
 
-test("addToQueue omits dueAt and enforces channel-specific scheduling rules", async () => {
+test("addToQueue omits dueAt and rejects unsupported channels and delivery modes", async () => {
   const { integration, calls } = integrationFor();
-  await integration.createPost({ organizationId: "org-a", channelId: "ch-instagram-profile", text: "Notify me", mode: "addToQueue", schedulingType: "notification" });
+  await integration.createPost({ organizationId: "org-a", channelId: "ch-tiktok", text: "Queue", mode: "addToQueue", schedulingType: "automatic" });
   const mutation = calls.find(call => call.request.query.includes("WarkaBufferCreatePost"));
   assert.equal(mutation.request.variables.input.dueAt, undefined);
   await assert.rejects(
-    integration.createPost({ organizationId: "org-a", channelId: "ch-instagram-profile", text: "No automatic", mode: "addToQueue", schedulingType: "automatic" }),
-    { name: "BufferSchedulingUnsupportedError" }
+    integration.createPost({ organizationId: "org-a", channelId: "ch-instagram-profile", text: "No media", mode: "addToQueue", schedulingType: "automatic" }),
+    { name: "BufferInvalidInputError" }
   );
   await assert.rejects(
-    integration.createPost({ organizationId: "org-a", channelId: "ch-fb-group", text: "No automatic", mode: "addToQueue", schedulingType: "automatic" }),
+    integration.createPost({ organizationId: "org-a", channelId: "ch-tiktok", text: "No notification", mode: "addToQueue", schedulingType: "notification" }),
     { name: "BufferSchedulingUnsupportedError" }
   );
   assert.equal(calls.filter(call => call.request.query.includes("WarkaBufferCreatePost")).length, 1);
