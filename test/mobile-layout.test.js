@@ -51,8 +51,10 @@ test('Integrações não estouram viewport mobile com textos extensos', { skip: 
     const result = spawnSync(chromium, [
       '--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
       '--hide-scrollbars', '--window-size=500,900', '--virtual-time-budget=1000',
+      `--user-data-dir=${join(dir, 'chromium-profile')}`,
       '--dump-dom', `file://${page}`
     ], { encoding: 'utf8', timeout: 30000 });
+    assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr || 'Chromium failed');
     const json = [...result.stdout.matchAll(/<pre id="layout-result">([^<]+)<\/pre>/g)].at(-1)?.[1];
     assert.ok(json, 'layout measurements should be emitted by the page');

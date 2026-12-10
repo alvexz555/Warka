@@ -76,10 +76,20 @@ export function createGeminiService({
     }
 
     if (!response.ok) {
-      const providerMessage = typeof payload?.error?.message === "string"
-        ? payload.error.message.slice(0, 500)
-        : "A API do Gemini recusou a solicitação.";
-      throw new GeminiServiceError(providerMessage, response.status);
+      // Provider error bodies are untrusted and can echo request data. Never pass them
+      // to the browser or logs (which also keeps credentials/prompts out of diagnostics).
+      const messages = {
+        400: "A Gemini API recusou a solicitação. Revise o prompt e o modelo configurado.",
+        401: "A autenticação da Gemini API foi recusada. Revise a configuração do backend.",
+        403: "O backend não tem acesso à Gemini API. Revise as permissões da configuração.",
+        404: "O modelo configurado não foi encontrado na Gemini API. Revise GEMINI_MODEL.",
+        429: "O limite de solicitações da Gemini API foi atingido. Tente novamente mais tarde."
+      };
+      const message = messages[response.status]
+        || (response.status >= 500
+          ? "A Gemini API está indisponível no momento. Tente novamente mais tarde."
+          : `A Gemini API recusou a solicitação (HTTP ${response.status}).`);
+      throw new GeminiServiceError(message, response.status);
     }
 
     const text = extractGeminiText(payload);
