@@ -38,6 +38,7 @@ function exampleValueForSchema(schema){
     default:return '';
   }
 }
+const METRICOOL_READ_ONLY_TOOLS=new Set(['get_brands','getScheduledPosts','get_scheduled_posts']);
 function showSelectedToolSchema(){
   const select=document.getElementById('metricool-tool-select');
   const option=select.selectedOptions?.[0];
@@ -66,7 +67,14 @@ async function callMetricoolTool(){
   try{
     if(!name)throw new Error('Selecione uma ferramenta MCP.');
     const args=JSON.parse(document.getElementById('metricool-tool-args').value||'{}');
-    const data=await metricoolRequest('/api/metricool/call',{method:'POST',body:JSON.stringify({name,arguments:args})});
+    const requiresConfirmation=!METRICOOL_READ_ONLY_TOOLS.has(name);
+    if(requiresConfirmation&&!window.confirm('CONFIRMAÇÃO NECESSÁRIA\n\nFerramenta: '+name+'\n\nEsta ferramenta não está na lista aprovada de consultas somente leitura. Ela pode alterar dados ou publicar conteúdo. Só prossiga se revisou o nome e os argumentos.\n\nA confirmação da interface é uma declaração sua, não uma prova criptográfica. Deseja executar esta ação?')){
+      out.textContent='Ação cancelada. Nenhuma requisição foi enviada.';
+      return;
+    }
+    const request={name,arguments:args};
+    if(requiresConfirmation){request.confirmed=true;request.confirmedToolName=name;}
+    const data=await metricoolRequest('/api/metricool/call',{method:'POST',body:JSON.stringify(request)});
     out.textContent='Marcas atualizadas. Selecione uma marca na tela Conteúdo para consultar agendamentos.';
   }catch(error){
     out.textContent=error.details
