@@ -1,0 +1,18 @@
+tatus();
+  assert.equal(result.state, 'reauthorization-required');
+  assert.equal(context.testUI.state, 'reauthorization-required');
+  assert.equal(document.elements['buffer-overview-badge'].textContent, 'Reconexão necessária');
+  assert.match(document.elements['buffer-integration-note'].textContent, /Reconecte/);
+  for (const id of ['buffer-overview-connect','buffer-integration-connect']) {
+    assert.equal(document.elements[id].disabled, false);
+    assert.equal(document.elements[id].textContent, 'Reconectar Buffer');
+  }
+  for (const id of ['buffer-overview-load','buffer-integration-load']) assert.equal(document.elements[id].disabled, true);
+
+  await context.testUI.connectBuffer();
+  assert.equal(assigned, 'https://auth.buffer.com/auth?state=one-time');
+  assert.deepEqual(calls, [
+    { path: '/api/buffer/status', method: 'GET' },
+    { path: '/api/buffer/connect', method: 'POST' }
+  ]);
+});
