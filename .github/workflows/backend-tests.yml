@@ -15,29 +15,4 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - name: Run tests and report failing test names only
-        shell: bash
-        run: |
-          set +e
-          npm test 2>&1 | tee "$RUNNER_TEMP/npm-test-output.txt"
-          test_status=${PIPESTATUS[0]}
-          if [ "$test_status" -eq 0 ]; then
-            echo "npm test passed: all tests successful."
-            exit 0
-          fi
-          python3 - "$RUNNER_TEMP/npm-test-output.txt" <<PY
-          import re
-          import sys
-
-          seen = set()
-          with open(sys.argv[1], encoding="utf-8", errors="replace") as output:
-              for line in output:
-                  match = re.match(r"^\s*not ok \d+ - (.+?)\s*$", line)
-                  if not match:
-                      continue
-                  name = re.sub(r"[^A-Za-z0-9 _./:()_-]", "?", match.group(1)).strip()[:180]
-                  if name and name not in seen:
-                      seen.add(name)
-                      print(f"::error::{name}")
-          PY
-          exit "$test_status"
+      - run: npm test
