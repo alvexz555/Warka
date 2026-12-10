@@ -1,0 +1,75 @@
+
+      bufferComposeSetStatus('A geração de segurança mudou desde a confirmação. Confira novamente e marque a confirmação para autorizar um novo envio.');bufferComposeUpdateControls();
+      return {ok:false,error:'confirmation stale'};
+    }
+    const built=bufferComposeBuildPayload();if(!built.ok){bufferComposeSetStatus(built.error);return built;}
+    const {payload,channel}=built;
+    const modeLabel=payload.mode==='customScheduled'?'agendar para '+payload.dueAt:'adicionar à fila';
+    const deliveryLabel=payload.schedulingType==='notification'?'com lembrete manual':'com publicação automática';
+    const intentId=bufferComposeNewIntentId();
+    const intent={intentId,channel:String(channel.displayName||channel.name||'Canal Buffer').slice(0,160),service:String(channel.service||'').slice(0,40),attemptedAt:new Date().toISOString(),scheduledAt:typeof payload.dueAt==='string'?payload.dueAt:null,mode:payload.mode};
+    const advanced=bufferComposeWriteGeneration(bufferComposeNewIntentId());
+    const confirm=bufferComposeElement('buffer-compose-confirm');if(confirm)confirm.checked=false;
+    bufferComposeConfirmedGeneration=null;
+    bufferComposeUpdateControls();
+    if(!advanced.ok){bufferComposeBlockedIntent={storageError:true};bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus(`${advanced.error} Nenhuma solicitação foi enviada; confirme novamente somente depois de restaurar o armazenamento.`);return {ok:false,error:'generation write failed'};}
+    if(!bufferComposeStoreUncertainIntent(intent)){
+      bufferComposeRenderReconciliation();bufferComposeUpdateControls();bufferComposeSetStatus('Falha ao salvar o bloqueio de segurança. Nenhuma solicitação foi enviada; corrija o armazenamento do navegador antes de tentar.');return {ok:false,error:'storage write failed'};
+    }
+    bufferComposeSetStatus('Enviando solicitação ao Buffer…');
+    const controller=typeof AbortController==='function'?new AbortController():null;
+    let timedOut=false;let timeoutHandle=null;
+    if(controller)timeoutHandle=setTimeout(()=>{timedOut=true;controller.abort();},20000);
+    try{
+      const options={method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':intentId},body:JSON.stringify(payload)};
+      if(controller)options.signal=controller.signal;
+      const result=await bufferRequest('/api/buffer/posts',options);
+      const post=result?.post;
+      const validDueAt=typeof post?.dueAt==='string'&&Number.isFinite(Date.parse(post.dueAt));
+      if(!post||!(typeof post.id==='string'||typeof post.id==='number')||typeof post.text!=='string'||(!validDueAt&&!(payload.mode==='addToQueue'&&post.dueAt===null))){
+        bufferComposeRenderReconciliation();bufferComposeSetStatus('Resposta incompleta: o Buffer pode ter aceitado a solicitação. Não reenvie; confira o canal e horário no Buffer e confirme a verificação manual para liberar somente novos envios.');return {ok:false,uncertain:true,error:'invalid post response'};
+      }
+      // Prepare every fallible local value while the safety intent still exists.
+      const when=validDueAt?new Intl.DateTimeFormat('pt-BR',{dateStyle:'short',timeStyle:'short'}).format(new Date(post.dueAt)):'horário ainda não definido';
+      const timezone=bufferComposeTimezoneLabel();
+      const channelLabel=channel.displayName||channel.name;
+      const postId=String(post.id);
+      const successStatus=`Solicitação aceita · ${channelLabel} · ${when} (${timezone}) · ${modeLabel} · ${deliveryLabel} · ID ${postId}. Se o bloqueio permanecer, reconcilie manualmente antes de qualquer novo envio.`;
+      const successResult={ok:true,post:{id:post.id,text:post.text,dueAt:post.dueAt}};
+      bufferComposeSetStatus(successStatus);
+      bufferComposeClearIntent(intentId);
+      return successResult;
+    }catch(error){
+      if(bufferComposeIsUncertain(error,timedOut)){
+        try{bufferComposeRenderReconciliation();}catch{}
+        const detail=timedOut?'O tempo de espera terminou.':'A confirmação não foi recebida.';
+        try{bufferComposeSetStatus(`${detail} O resultado da solicitação é incerto; não reenvie. Confira o canal e horário no Buffer e confirme a verificação manual para liberar somente novos envios.`);}catch{}
+        return {ok:false,uncertain:true,error:timedOut?'timeout':'network result uncertain'};
+      }
+      const cleared=bufferComposeClearIntent(intentId);
+      bufferComposeSetStatus(cleared?`O Buffer recusou a solicitação (HTTP ${Number(error.status)}). Corrija os dados e revise antes de tentar novamente.`:`O Buffer recusou a solicitação, mas o armazenamento de segurança falhou. Novos envios permanecem bloqueados; confira manualmente antes de reconciliar.`);
+      return {ok:false,error:'request rejected',status:Number(error.status)};
+    }finally{if(timeoutHandle!==null)clearTimeout(timeoutHandle);}
+  })).finally(()=>{bufferComposeSubmitting=false;bufferComposeRenderReconciliation();bufferComposeUpdateControls();});
+}
+function bufferComposeOnFormChange(event){
+  if(event?.target?.id==='buffer-compose-confirm'){
+    bufferComposeObserveConfirmation(event);
+  }else{
+    const confirmation=bufferComposeElement('buffer-compose-confirm');if(confirmation)confirmation.checked=false;
+    bufferComposeConfirmedGeneration=null;
+  }
+  const delivery=bufferComposeElement('buffer-compose-scheduling');
+  const note=bufferComposeElement('buffer-compose-delivery-note');
+  if(delivery&&note){
+    if(delivery.value==='notification'){
+      const channel=bufferComposeSelectedChannel();
+      const support=bufferComposeTextOnlySupport(channel);
+      note.textContent=support.supported?'Este fluxo só agenda automaticamente para canais de texto simples; lembretes não estão disponíveis para estes canais.':'Lembretes exigem um canal compatível e um dispositivo ativo; os canais que exigem mídia/metadados não podem ser usados neste fluxo.';
+    }else note.textContent='O Buffer tentará publicar automaticamente no horário escolhido. Canais com publicação por notificação precisam de dispositivo ativo; esse requisito não se aplica ao agendamento automático.';
+  }
+  bufferComposeUpdateControls();
+}
+function initBufferCompose(){
+  const timezone=bufferComposeElement('buffer-compose-timezone');if(timezone)timezone.textContent=`Data e hora serão interpretadas no fuso local deste dispositivo: ${bufferComposeTimezoneLabel()}. O envio à API usa UTC.`;
+  const load=bufferComposeElement('buffer-compose-load-channels');if(load)load.addEventLi
