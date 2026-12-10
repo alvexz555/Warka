@@ -50,6 +50,12 @@ function bufferComposeUpdateControls(){
   for(const id of ['buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-confirm']){
     const field=bufferComposeElement(id);if(field)field.disabled=!connected||bufferComposeSubmitting||blocked;
   }
+  const reconcileCheckbox=bufferComposeElement('buffer-compose-reconcile-confirm');
+  const reconcileButton=bufferComposeElement('buffer-compose-reconcile-button');
+  if(reconcileButton)reconcileButton.disabled=!blocked||!!bufferComposeBlockedIntent?.storageError||!reconcileCheckbox?.checked;
+  const reconcilePanel=bufferComposeElement('buffer-compose-reconcile');
+  if(reconcilePanel)reconcilePanel.hidden=!blocked;
+  if(blocked&&typeof bufferComposeRenderReconciliation==='function')bufferComposeRenderReconciliation();
   const wrap=bufferComposeElement('buffer-compose-datetime-wrap');
   const mode=bufferComposeElement('buffer-compose-mode');
   if(wrap&&mode)wrap.style.display=mode.value==='customScheduled'?'block':'none';
