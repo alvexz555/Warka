@@ -50,7 +50,7 @@ test("backend rejects channels requiring media/metadata before any write", async
     const backend = backendFor(channel);
     await assert.rejects(backend.operations.createPost(input(channel)), error => {
       assert.equal(error.name, "BufferInvalidInputError", service);
-      assert.match(error.message, /exige|reconhecid/i);
+      assert.match(error.message, /exige|reconhecid|selecione/i);
       return true;
     });
     assert.equal(backend.mutations, 0, service);
@@ -113,8 +113,8 @@ test("UI marks unsupported channels with an honest reason and leaves text-capabl
     {id:'2',organizationId:'org-1',name:'X',displayName:'X',service:'twitter',type:'profile',hasActiveMemberDevice:false}
   ]; bufferComposeRenderChannels(bufferComposeChannels);`, context);
   const select = element("buffer-compose-channel");
-  assert.equal(select.children[1].disabled, true);
-  assert.match(select.children[1].textContent, /exige imagem\/vídeo/i);
+  assert.equal(select.children[1].disabled, false);
+  assert.match(select.children[1].textContent, /Instagram/i);
   assert.equal(select.children[2].disabled, false);
   assert.match(select.children[2].textContent, /sem dispositivo ativo para lembretes/i);
 });
@@ -134,6 +134,8 @@ test("UI permits automatic text posting without a device but validates notificat
 
   vm.runInContext(`bufferComposeChannels[0]={id:'2',organizationId:'org-1',name:'Insta',displayName:'Instagram',service:'instagram',type:'profile',hasActiveMemberDevice:true};`, context);
   const mediaRequired = vm.runInContext("api.support(bufferComposeChannels[0])", context);
-  assert.equal(mediaRequired.supported, false);
-  assert.match(mediaRequired.reason, /imagem\/vídeo/i);
+  assert.equal(mediaRequired.supported, true);
+  const missingMedia = vm.runInContext("api.build()", context);
+  assert.equal(missingMedia.ok, false);
+  assert.match(missingMedia.error, /imagem ou vídeo/i);
 });

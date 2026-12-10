@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-const source=readFileSync(new URL('../warka-buffer-compose.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-intent.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit-lock.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit.js',import.meta.url),'utf8')+'\n'+readFileSync(new URL('../warka-buffer-submit-ui.js',import.meta.url),'utf8');
+// Parse each script separately as browsers do; concatenation can hide syntax errors.
+const sources=['warka-buffer-compose.js','warka-buffer-intent.js','warka-buffer-submit-lock.js','warka-buffer-submit.js','warka-buffer-submit-ui.js'].map(name=>({name,code:readFileSync(new URL(`../${name}`,import.meta.url),'utf8')}));
 const activeChannels={channels:[
   {id:'ch-1',name:'Conta segura',displayName:'Canal <img src=x>',service:'twitter',type:'profile',hasActiveMemberDevice:true,organizationId:'org-7'},
   {id:'ch-2',name:'Canal sem dispositivo',displayName:'Sem dispositivo',service:'facebook',type:'social',hasActiveMemberDevice:false,organizationId:'org-8'}
@@ -24,7 +25,7 @@ function createLockManager(){
   let held=false;
   return {request(name,options,callback){assert.equal(name,'warka-buffer-compose-submit-v1');assert.equal(options.ifAvailable,true);if(held)return Promise.resolve(callback(null));held=true;return Promise.resolve().then(()=>callback({name})).finally(()=>{held=false;});}};
 }
-const ids=['buffer-compose-status','buffer-compose-load-channels','buffer-compose-channel','buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-datetime-wrap','buffer-compose-timezone','buffer-compose-delivery-note','buffer-compose-confirm','buffer-compose-submit','buffer-compose-reconcile','buffer-compose-reconcile-details','buffer-compose-reconcile-confirm','buffer-compose-reconcile-button'];
+const ids=['buffer-compose-media-wrap','buffer-compose-media','buffer-compose-media-upload','buffer-compose-media-status','buffer-compose-status','buffer-compose-load-channels','buffer-compose-channel','buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-datetime-wrap','buffer-compose-timezone','buffer-compose-delivery-note','buffer-compose-confirm','buffer-compose-submit','buffer-compose-reconcile','buffer-compose-reconcile-details','buffer-compose-reconcile-confirm','buffer-compose-reconcile-button'];
 function createHarness(request=async()=>({post:{id:'post-9',text:'texto',dueAt:'2030-05-02T14:30:00.000Z'}}),storage=new Map(),locks=createLockManager()){
   const elements=Object.fromEntries(ids.map(id=>[id,new FakeElement(id)]));
   const calls=[];const timers=[];const storageListeners=[];const storageFaults={get:false,set:false,remove:false,failVerifyAfterResolution:false,resolutionWritten:false};
@@ -38,7 +39,8 @@ function createHarness(request=async()=>({post:{id:'post-9',text:'texto',dueAt:'
     bufferRequest:async(path,options)=>{calls.push({path,options});return request(path,options);},
     setBufferState(state){context.bufferConnectionState=state;},updateBufferControls(){}
   });
-  vm.runInContext(source+'\nglobalThis.api={loadBufferChannels,submitBufferCompose,bufferComposeBuildPayload,bufferComposeValidateChannels,bufferComposeRenderChannels,bufferComposeReconcileIntent,bufferComposeOnStorageChange,bufferComposeRunWithLock};',context);
+  for(const {name,code} of sources)vm.runInContext(code,context,{filename:name});
+  vm.runInContext('globalThis.api={loadBufferChannels,submitBufferCompose,bufferComposeBuildPayload,bufferComposeValidateChannels,bufferComposeRenderChannels,bufferComposeReconcileIntent,bufferComposeOnStorageChange,bufferComposeRunWithLock};',context);
   return {api:context.api,elements,calls,context,timers,storage,storageFaults,storageListeners,locks};
 }
 async function loadChannels(h){
@@ -46,6 +48,20 @@ async function loadChannels(h){
   h.context.bufferRequest=async(path,options)=>{if(path==='/api/buffer/channels'){h.calls.push({path,options});return activeChannels;}return original(path,options);};
   return h.api.loadBufferChannels();
 }
+
+test('clicking Carregar canais reads channels without sending posts',async()=>{
+  const h=createHarness(async(path)=>{
+    assert.equal(path,'/api/buffer/channels');
+    return activeChannels;
+  });
+  const handlers=h.elements['buffer-compose-load-channels'].listeners.click;
+  assert.equal(handlers?.length,1);
+  await handlers[0]();
+  assert.equal(h.calls.length,1);
+  assert.equal(h.calls[0].path,'/api/buffer/channels');
+  assert.equal(h.calls[0].options,undefined);
+  assert.equal(h.elements['buffer-compose-channel'].children.length,3);
+});
 
 test('renders Buffer channel values as text and marks channels without an active device unavailable',async()=>{
   const h=createHarness();
@@ -101,3 +117,24 @@ test('converts local scheduled time to UTC and rejects past time',async()=>{
   assert.match(past.error,/futuros/);
 });
 
+
+test('Instagram upload does not create a post and confirmation includes the selected asset',async()=>{
+ const h=createHarness(async(path,options)=>{
+   if(path==='/api/buffer/channels')return {channels:[{id:'ig',organizationId:'org',name:'Instagram',displayName:'Instagram',service:'instagram',type:'business',hasActiveMemberDevice:true}]};
+   if(path==='/api/buffer/assets'){assert.equal(options.method,'POST');assert.equal(options.headers['Content-Type'],'application/octet-stream');return {asset:{id:'asset123',kind:'image'}};}
+   if(path==='/api/buffer/posts')return {post:{id:'post1',text:'Legenda',dueAt:'2030-05-02T14:30:00.000Z'}};
+   throw new Error('Unexpected call');
+ });
+ await h.api.loadBufferChannels();
+ h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='Legenda';
+ h.elements['buffer-compose-media'].files=[{name:'foto.jpg',size:200}];
+ assert.equal(h.api.bufferComposeBuildPayload().ok,false);
+ await h.elements['buffer-compose-media-upload'].listeners.click[0]();
+ assert.equal(h.calls.filter(c=>c.path==='/api/buffer/posts').length,0);
+ assert.equal(h.elements['buffer-compose-confirm'].checked,false);
+ const built=h.api.bufferComposeBuildPayload();assert.equal(built.ok,true);assert.deepEqual(JSON.parse(JSON.stringify(built.payload.asset)),{id:'asset123',kind:'image'});
+ assert.equal((await h.api.submitBufferCompose()).ok,false);
+ assert.equal(h.calls.filter(c=>c.path==='/api/buffer/posts').length,0);
+ h.elements['buffer-compose-confirm'].checked=true;
+ assert.equal((await h.api.submitBufferCompose()).ok,true);
+});

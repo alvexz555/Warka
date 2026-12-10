@@ -103,7 +103,7 @@ test("OAuth connect uses confidential client, one-time state, and PKCE; callback
   assert.equal(authorization.origin + authorization.pathname, "https://auth.buffer.com/auth");
   assert.equal(authorization.searchParams.get("client_id"), env.BUFFER_CLIENT_ID);
   assert.equal(authorization.searchParams.get("redirect_uri"), env.BUFFER_REDIRECT_URI);
-  assert.equal(authorization.searchParams.get("scope"), "account:read posts:read posts:write offline_access");
+  assert.equal(authorization.searchParams.get("scope"), "account:read posts:read posts:write offline_access assets:write");
   assert.equal(authorization.searchParams.get("code_challenge_method"), "S256");
   assert.equal(authorization.searchParams.get("prompt"), "consent");
   const before = await store.read();
