@@ -148,6 +148,35 @@ test("new private routes require admin, JSON and same-site origin; errors hide u
   }
 });
 
+test("post route requires literal confirmation and keeps idempotency intact", async () => {
+  const routes = new Map();
+  const app = { get: (path, ...handlers) => routes.set(`GET ${path}`, handlers), post: (path, ...handlers) => routes.set(`POST ${path}`, handlers) };
+  const { integration, calls } = integrationFor();
+  registerBufferRoutes({ app, requireAdmin: (_req, _res, next) => next(), buffer: integration });
+  const handler = routes.get("POST /api/buffer/posts")[2];
+  const base = { organizationId: "org-a", channelId: "ch-tiktok", text: "explicit confirmation", mode: "addToQueue", schedulingType: "automatic" };
+  const response = () => ({ statusCode: 200, set() { return this; }, status(value) { this.statusCode = value; return this; }, json(value) { this.body = value; return this; } });
+  for (const body of [base, { ...base, confirmed: false }, { ...base, confirmed: 1 }, { ...base, confirmed: "true" }, { ...base, confirmed: {} }]) {
+    const res = response();
+    await handler({ headers: { "idempotency-key": "explicit-confirmation-key-001" }, body }, res);
+    assert.equal(res.statusCode, 400);
+    assert.deepEqual(res.body, { error: "confirmation_required" });
+  }
+  assert.equal(calls.length, 0, "invalid confirmation must not make any upstream call");
+
+  const req = { headers: { "idempotency-key": "explicit-confirmation-key-001" }, body: { ...base, confirmed: true } };
+  const accepted = response();
+  await handler(req, accepted);
+  assert.equal(accepted.statusCode, 201);
+  const replay = response();
+  await handler(req, replay);
+  assert.equal(replay.statusCode, 201);
+  assert.deepEqual(replay.body, accepted.body);
+  const mutations = calls.filter(call => call.request.query.includes("WarkaBufferCreatePost"));
+  assert.equal(mutations.length, 1, "same idempotency key must not create a second post");
+  assert.equal(mutations[0].request.variables.input.confirmed, undefined, "confirmation must not leak into Buffer's post payload");
+});
+
 test("OAuth rejects authorization that omits any required write scope", async () => {
   const store = memoryStore();
   let requests = 0;
