@@ -1,0 +1,26 @@
+stener('click',loadBufferChannels);
+  const submit=bufferComposeElement('buffer-compose-submit');if(submit)submit.addEventListener('click',submitBufferCompose);
+  const reconcile=bufferComposeElement('buffer-compose-reconcile-button');if(reconcile)reconcile.addEventListener('click',bufferComposeReconcileIntent);
+  const reconcileConfirm=bufferComposeElement('buffer-compose-reconcile-confirm');if(reconcileConfirm){reconcileConfirm.addEventListener('input',bufferComposeUpdateControls);reconcileConfirm.addEventListener('change',bufferComposeUpdateControls);}
+  for(const id of ['buffer-compose-channel','buffer-compose-text','buffer-compose-mode','buffer-compose-scheduling','buffer-compose-datetime','buffer-compose-confirm']){
+    const field=bufferComposeElement(id);if(field){field.addEventListener('input',bufferComposeOnFormChange);field.addEventListener('change',bufferComposeOnFormChange);}
+  }
+  const originalState=typeof setBufferState==='function'?setBufferState:null;
+  if(originalState){setBufferState=function(...args){
+    const nextState=args[0];
+    if(nextState!=='connected'&&nextState!=='loading'){
+      bufferComposeChannels=[];bufferComposeChannelsLoaded=false;bufferComposeRenderChannels([]);
+      const confirmation=bufferComposeElement('buffer-compose-confirm');if(confirmation)confirmation.checked=false;
+      bufferComposeSetStatus('Conecte o Buffer e carregue os canais antes de criar ou agendar.');
+    }
+    const result=originalState.apply(this,args);bufferComposeUpdateControls();return result;
+  };}
+  const originalControls=typeof updateBufferControls==='function'?updateBufferControls:null;
+  if(originalControls){updateBufferControls=function(...args){const result=originalControls.apply(this,args);bufferComposeUpdateControls();return result;};}
+  bufferComposeInitStorageSync();
+  bufferComposeUpdateControls();
+  if(!bufferComposeInitialIntent.ok)bufferComposeSetStatus(`${bufferComposeInitialIntent.error} Novos envios estão bloqueados por segurança; registre inválido exige conferência manual confirmada.`);
+  else if(bufferComposeBlockedIntent)bufferComposeSetStatus('Há uma tentativa Buffer com resultado incerto. Confira manualmente e confirme a reconciliação antes de liberar somente novos envios.');
+  else if(!bufferComposeIsConnected())bufferComposeSetStatus('Conecte o Buffer para carregar canais.');
+}
+initBufferCompose();
