@@ -1,8 +1,23 @@
-function callbackHtml(success) {
+function safeFrontendReturnUrl(frontendOrigin) {
+  if (typeof frontendOrigin !== "string" || !frontendOrigin.trim()) return null;
+  try {
+    const configured = new URL(frontendOrigin);
+    if (configured.protocol !== "https:" || configured.username || configured.password ||
+        configured.pathname !== "/" || configured.search || configured.hash) return null;
+    return new URL("/", configured.origin).toString();
+  } catch {
+    return null;
+  }
+}
+
+function callbackHtml(success, frontendUrl) {
   const result = success
     ? "Buffer conectado com segurança."
     : "A conexão não foi concluída. Volte à Warka e tente novamente.";
-  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Buffer | Warka</title><style>body{font:16px system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 1.2rem;color:#242424}h1{font-size:1.4rem}</style></head><body><h1>Conexão Buffer</h1><p>${result}</p><p>Você pode fechar esta janela e voltar à Warka.</p></body></html>`;
+  const returnAction = frontendUrl
+    ? `<p><a href="${frontendUrl}">Voltar à interface Warka</a></p>`
+    : "<p>O retorno à interface não está configurado. Acesse a Warka pelo endereço habitual.</p>";
+  return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Buffer | Warka</title><style>body{font:16px system-ui,sans-serif;max-width:34rem;margin:12vh auto;padding:0 1.2rem;color:#242424}h1{font-size:1.4rem}</style></head><body><h1>Conexão Buffer</h1><p>${result}</p>${returnAction}</body></html>`;
 }
 
 function setNoStore(res) {
@@ -30,7 +45,9 @@ function publicError(error) {
     BufferChannelNotFoundError: [404, "channel_unavailable"],
     BufferSchedulingUnsupportedError: [422, "scheduling_type_unsupported"],
     BufferWriteFailedError: [502, "post_creation_failed"],
-    BufferWriteIndeterminateError: [502, "write_result_indeterminate"]
+    BufferWriteIndeterminateError: [502, "write_result_indeterminate"],
+    BufferIntentConflictError: [409, "idempotency_key_conflict"],
+    BufferIntentAlreadyUsedError: [409, "idempotency_key_already_used"]
   };
   return mapping[error?.name] || [500, "buffer_internal_error"];
 }
@@ -54,7 +71,8 @@ function requireBufferWriteProtection(req, res, next) {
   return next();
 }
 
-export function registerBufferRoutes({ app, requireAdmin, buffer }) {
+export function registerBufferRoutes({ app, requireAdmin, buffer, frontendOrigin = process.env.WARKA_ALLOWED_ORIGIN }) {
+  const frontendUrl = safeFrontendReturnUrl(frontendOrigin);
   app.get("/api/buffer/status", requireAdmin, async (_req, res) => {
     setNoStore(res);
     try {
@@ -97,7 +115,7 @@ export function registerBufferRoutes({ app, requireAdmin, buffer }) {
     app.get(`/api/buffer/callback/result/${result}`, (_req, res) => {
       setNoStore(res);
       res.set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'");
-      return res.status(200).type("html").send(callbackHtml(success));
+      return res.status(200).type("html").send(callbackHtml(success, frontendUrl));
     });
   }
 
@@ -114,7 +132,11 @@ export function registerBufferRoutes({ app, requireAdmin, buffer }) {
   app.post("/api/buffer/posts", requireAdmin, requireBufferWriteProtection, async (req, res) => {
     setNoStore(res);
     try {
-      return res.status(201).json(await buffer.createPost(req.body));
+      const intentId = req.headers?.["idempotency-key"];
+      if (typeof intentId !== "string" || !/^[A-Za-z0-9._:-]{16,128}$/.test(intentId)) {
+        return res.status(400).json({ error: "idempotency_key_required" });
+      }
+      return res.status(201).json(await buffer.createPost(req.body, intentId));
     } catch (error) {
       const [status, code] = publicError(error);
       return res.status(status).json({ error: code });
