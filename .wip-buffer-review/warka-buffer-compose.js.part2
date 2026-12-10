@@ -1,0 +1,18 @@
+'Carregando canais disponíveis do Buffer…');
+  const requestId=++bufferComposeRequestSequence;
+  try{
+    const payload=await bufferRequest('/api/buffer/channels');
+    if(requestId!==bufferComposeRequestSequence)return {ok:false,stale:true};
+    const result=bufferComposeValidateChannels(payload);
+    if(!result.ok){bufferComposeChannels=[];bufferComposeChannelsLoaded=false;bufferComposeRenderChannels([]);bufferComposeSetStatus(result.error);return result;}
+    bufferComposeChannels=result.channels;bufferComposeChannelsLoaded=true;bufferComposeRenderChannels(bufferComposeChannels);
+    const ready=bufferComposeChannels.filter(channel=>bufferComposeTextOnlySupport(channel).supported).length;
+    const unsupported=bufferComposeChannels.length-ready;
+    bufferComposeSetStatus(ready?`${ready} canal(is) compatível(is) com publicação somente de texto.${unsupported?` ${unsupported} canal(is) indisponível(is) aqui: exige(m) mídia/metadados ou tipo não reconhecido.`:''}`:'Nenhum canal compatível com publicação somente de texto. Instagram, TikTok e Pinterest exigem mídia; YouTube também exige vídeo e metadados; outros tipos não reconhecidos ficam bloqueados.');
+    return {ok:true,count:bufferComposeChannels.length,ready,unsupported};
+  }catch(error){
+    bufferComposeChannels=[];bufferComposeChannelsLoaded=false;bufferComposeRenderChannels([]);
+    bufferComposeSetStatus('Não foi possível carregar os canais. Verifique a conexão e tente novamente.');
+    return {ok:false,error:'channel request failed'};
+  }finally{bufferComposeChannelsLoading=false;bufferComposeUpdateControls();}
+}
