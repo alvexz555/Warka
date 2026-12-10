@@ -95,7 +95,7 @@ test("OAuth connect uses confidential client, one-time state, and PKCE; callback
     assert.equal(fields.get("client_secret"), env.BUFFER_CLIENT_SECRET);
     assert.ok(fields.get("code_verifier"));
     assert.equal(fields.get("redirect_uri"), env.BUFFER_REDIRECT_URI);
-    return jsonResponse({ access_token: "ACCESS-SECRET", refresh_token: "REFRESH-SECRET", token_type: "Bearer", expires_in: 3600, scope: "posts:read offline_access" });
+    return jsonResponse({ access_token: "ACCESS-SECRET", refresh_token: "REFRESH-SECRET", token_type: "Bearer", expires_in: 3600, scope: "account:read posts:read posts:write offline_access" });
   };
   const integration = createBufferIntegration({ env, storeFactory: async () => store, fetchImpl, clock: () => NOW });
   const { url } = await integration.startAuthorization();
@@ -103,7 +103,7 @@ test("OAuth connect uses confidential client, one-time state, and PKCE; callback
   assert.equal(authorization.origin + authorization.pathname, "https://auth.buffer.com/auth");
   assert.equal(authorization.searchParams.get("client_id"), env.BUFFER_CLIENT_ID);
   assert.equal(authorization.searchParams.get("redirect_uri"), env.BUFFER_REDIRECT_URI);
-  assert.equal(authorization.searchParams.get("scope"), "account:read posts:read offline_access");
+  assert.equal(authorization.searchParams.get("scope"), "account:read posts:read posts:write offline_access");
   assert.equal(authorization.searchParams.get("code_challenge_method"), "S256");
   assert.equal(authorization.searchParams.get("prompt"), "consent");
   const before = await store.read();
@@ -116,7 +116,7 @@ test("OAuth connect uses confidential client, one-time state, and PKCE; callback
   assert.equal(after.pending, null);
   assert.equal(after.tokens.access_token, "ACCESS-SECRET");
   assert.equal(after.tokens.refresh_token, "REFRESH-SECRET");
-  assert.deepEqual(await integration.status(), { connected: true, configured: true, expiresAt: new Date(NOW + 3_600_000).toISOString(), scopes: ["posts:read", "offline_access"] });
+  assert.deepEqual(await integration.status(), { connected: true, configured: true, expiresAt: new Date(NOW + 3_600_000).toISOString(), scopes: ["account:read", "posts:read", "posts:write", "offline_access"] });
   assert.equal(calls.length, 1);
   await assert.rejects(
     integration.finishAuthorization({ code: "code-replay", state: authorization.searchParams.get("state") }),
@@ -143,7 +143,7 @@ test("OAuth callback consumes invalid state without calling token endpoint", asy
 
 test("scheduled posts paginate, retain due dates, sort, and never invoke mutations", async () => {
   const { fetchImpl, calls } = paginatedPosts();
-  const store = memoryStore({ version: 1, tokens: { access_token: "TOKEN", refresh_token: "REFRESH", expires_at: NOW + 3_600_000, scope: "posts:read offline_access" }, pending: null });
+  const store = memoryStore({ version: 1, tokens: { access_token: "TOKEN", refresh_token: "REFRESH", expires_at: NOW + 3_600_000, scope: "account:read posts:read posts:write offline_access" }, pending: null });
   const integration = createBufferIntegration({ env, storeFactory: async () => store, fetchImpl, clock: () => NOW });
   assert.deepEqual(await integration.scheduledPosts(), {
     posts: [
@@ -156,7 +156,7 @@ test("scheduled posts paginate, retain due dates, sort, and never invoke mutatio
 });
 
 test("single-use refresh token is rotated and durably saved before API call", async () => {
-  const store = memoryStore({ version: 1, tokens: { access_token: "OLD", refresh_token: "REFRESH-OLD", expires_at: NOW - 1, scope: "posts:read offline_access" }, pending: null });
+  const store = memoryStore({ version: 1, tokens: { access_token: "OLD", refresh_token: "REFRESH-OLD", expires_at: NOW - 1, scope: "account:read posts:read posts:write offline_access" }, pending: null });
   let refreshCalls = 0;
   let gqlCalls = 0;
   const fetchImpl = async (url, options) => {
@@ -164,7 +164,7 @@ test("single-use refresh token is rotated and durably saved before API call", as
       refreshCalls++;
       assert.equal(new URLSearchParams(options.body).get("refresh_token"), "REFRESH-OLD");
       await new Promise(resolve => setTimeout(resolve, 5));
-      return jsonResponse({ access_token: "NEW", refresh_token: "REFRESH-NEW", expires_in: 3600, token_type: "Bearer", scope: "posts:read offline_access" });
+      return jsonResponse({ access_token: "NEW", refresh_token: "REFRESH-NEW", expires_in: 3600, token_type: "Bearer", scope: "account:read posts:read posts:write offline_access" });
     }
     gqlCalls++;
     assert.equal(options.headers.Authorization, "Bearer NEW");
