@@ -1,0 +1,100 @@
+api.bufferComposeReconcileIntent();
+  assert.equal(reloaded.elements['buffer-compose-reconcile-confirm'].checked,false);
+  assert.equal(JSON.parse(storage.get('warka-buffer-uncertain-intent-v1')).state,'reconciled');
+  assert.equal(reloaded.elements['buffer-compose-reconcile'].hidden,true);
+  assert.match(reloaded.elements['buffer-compose-status'].textContent,/Somente novos envios foram liberados/);
+  assert.equal((await reloaded.api.submitBufferCompose()).error,'confirmation required');
+  assert.equal(reloaded.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+});
+
+test('storage failures fail closed and prevent post creation',async()=>{
+  const h=createHarness();
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='Olá';h.elements['buffer-compose-confirm'].checked=true;
+  h.storageFaults.set=true;
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.error,'generation write failed');
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+  assert.match(h.elements['buffer-compose-status'].textContent,/Nenhuma solicitação foi enviada/);
+  assert.equal(h.elements['buffer-compose-submit'].disabled,true);
+  assert.equal(h.elements['buffer-compose-reconcile-button'].disabled,true);
+});
+
+test('storage event from another tab refreshes the blocked composer',async()=>{
+  const storage=new Map();
+  const first=createHarness(async()=>{throw new Error('socket closed');},storage);
+  await loadChannels(first);first.elements['buffer-compose-channel'].value='0';first.elements['buffer-compose-text'].value='Olá';first.elements['buffer-compose-confirm'].checked=true;
+  await first.api.submitBufferCompose();
+  const otherTab=createHarness(async()=>({post:{id:'new-post',text:'novo',dueAt:null}}),storage);
+  assert.equal(otherTab.elements['buffer-compose-submit'].disabled,true);
+  otherTab.elements['buffer-compose-channel'].value='0';otherTab.elements['buffer-compose-text'].value='Nova tentativa';otherTab.elements['buffer-compose-confirm'].checked=true;
+  assert.equal(otherTab.elements['buffer-compose-confirm'].checked,true);
+  storage.delete('warka-buffer-uncertain-intent-v1');
+  otherTab.storageListeners[0]({key:'warka-buffer-uncertain-intent-v1',newValue:null});
+  assert.equal(otherTab.elements['buffer-compose-confirm'].checked,false);
+  assert.equal(otherTab.elements['buffer-compose-reconcile'].hidden,true);
+  assert.equal(otherTab.elements['buffer-compose-submit'].disabled,true); // fresh form still needs channel, text and confirmation
+});
+
+test('unavailable storage on load also blocks all writes and reports the failure',async()=>{
+  const h=createHarness();h.storageFaults.get=true;
+  await loadChannels(h);
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.error,'storage unavailable');
+  assert.match(h.elements['buffer-compose-status'].textContent,/armazenamento de segurança/);
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+});
+
+
+test('serializes concurrent tabs with a shared ifAvailable lock and persists uncertain reservations',async()=>{
+  const storage=new Map();const locks=createLockManager();let rejectPost;
+  const makeRequest=async(path)=>{if(path==='/api/buffer/channels')return activeChannels;return new Promise((resolve,reject)=>{rejectPost=reject;});};
+  const first=createHarness(makeRequest,storage,locks);const second=createHarness(makeRequest,storage,locks);
+  await loadChannels(first);await loadChannels(second);
+  for(const h of [first,second]){h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='Concorrência';h.elements['buffer-compose-confirm'].checked=true;}
+  const firstPending=first.api.submitBufferCompose();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.ok(first.calls.some(call=>call.path==='/api/buffer/posts'));
+  assert.ok(JSON.parse(storage.get('warka-buffer-uncertain-intent-v1')).intentId);
+  second.storageListeners[0]({key:'warka-buffer-uncertain-intent-v1',newValue:storage.get('warka-buffer-uncertain-intent-v1')});
+  second.elements['buffer-compose-reconcile-confirm'].checked=true;
+  const competingReconcile=await second.api.bufferComposeReconcileIntent();
+  assert.equal(competingReconcile.error,'lock unavailable');
+  assert.ok(storage.has('warka-buffer-uncertain-intent-v1'));
+  const competing=await second.api.submitBufferCompose();
+  assert.equal(competing.error,'lock unavailable');
+  assert.equal(second.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+  rejectPost(new Error('socket closed'));
+  const firstResult=await firstPending;
+  assert.equal(firstResult.uncertain,true);
+  assert.ok(storage.has('warka-buffer-uncertain-intent-v1'));
+  const later=await second.api.submitBufferCompose();
+  assert.equal(later.error,'reconciliation required');
+  assert.equal(second.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+});
+
+test('does not report an operation rejection as a lock acquisition failure or drop a pending intent',async()=>{
+  const key='warka-buffer-uncertain-intent-v1';
+  const intent={intentId:'pending-operation-error',channel:'Canal',service:'twitter',attemptedAt:'2026-12-10T10:00:00.000Z',scheduledAt:null,mode:'addToQueue'};
+  const storage=new Map([[key,JSON.stringify(intent)]]);
+  const h=createHarness(undefined,storage);
+  await new Promise(resolve=>setImmediate(resolve));
+  const result=await h.api.bufferComposeRunWithLock(()=>Promise.reject(new Error('operation failed')));
+  assert.equal(result.error,'operation failed');
+  assert.match(h.elements['buffer-compose-status'].textContent,/operação falhou inesperadamente/);
+  assert.match(h.elements['buffer-compose-status'].textContent,/bloqueio de segurança foi mantido/);
+  assert.doesNotMatch(h.elements['buffer-compose-status'].textContent,/obter o bloqueio/);
+  assert.equal(storage.has(key),true);
+});
+
+test('invalid generation stays invalid and never receives an unsafe default',async()=>{
+  const key='warka-buffer-submit-generation-v1';
+  const storage=new Map([[key,'not-json']]);
+  const h=createHarness(undefined,storage);
+  await loadChannels(h);
+  h.elements['buffer-compose-channel'].value='0';h.elements['buffer-compose-text'].value='Não enviar';
+  const result=await h.api.submitBufferCompose();
+  assert.equal(result.uncertain,true);
+  assert.equal(storage.get(key),'not-json');
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+});
