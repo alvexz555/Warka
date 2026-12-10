@@ -1,0 +1,143 @@
+s() {
+    const store = await getStore();
+    let result = null;
+    let claim = null;
+    // Claim the one-time refresh token durably before any network call. The update's
+    // row/file lock is released before fetch, but serializes claims across processes.
+    await store.update(data => {
+      const tokens = data.tokens;
+      if (!tokens?.refresh_token) {
+        throw oauthError("BufferReauthorizationRequiredError", "Buffer precisa ser conectado novamente.");
+      }
+      if (Number.isFinite(tokens.expires_at) && tokens.expires_at > clock() + ACCESS_TOKEN_SKEW_MS) {
+        result = tokens;
+        return;
+      }
+      if (data.refresh_pending) {
+        throw oauthError("BufferReauthorizationRequiredError", "A renovação Buffer ficou incerta; reconecte a integração para continuar.");
+      }
+      claim = {
+        id: randomBytes(16).toString("hex"),
+        tokens: { ...tokens }
+      };
+      data.refresh_pending = { id: claim.id, started_at: clock() };
+    });
+    if (result) return result;
+
+    const body = new URLSearchParams({
+      client_id: env.BUFFER_CLIENT_ID.trim(),
+      client_secret: env.BUFFER_CLIENT_SECRET,
+      grant_type: "refresh_token",
+      refresh_token: claim.tokens.refresh_token
+    });
+    let rotated;
+    try {
+      const response = await fetchImpl(TOKEN_ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" },
+        body,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+      const payload = await parseJsonResponse(response, "Buffer token endpoint");
+      // Buffer refresh tokens are single-use; require and validate the full rotated pair.
+      rotated = validateTokenPayload(payload, clock(), { previousScope: claim.tokens.scope });
+      if (rotated.refresh_token === claim.tokens.refresh_token) {
+        throw oauthError("BufferTokenResponseError", "Buffer não rotacionou o token de renovação; reconecte a integração.");
+      }
+    } catch {
+      // The provider may have consumed the old token even if the response was lost,
+      // malformed, or rejected. Keep the durable claim and require a fresh OAuth grant.
+      throw oauthError("BufferReauthorizationRequiredError", "Não foi possível confirmar a renovação Buffer; reconecte a integração antes de tentar novamente.");
+    }
+
+    try {
+      await store.update(data => {
+        // A fresh authorization may have superseded this in-flight refresh. Never let
+        // an old response overwrite credentials from the newer grant.
+        if (data.refresh_pending?.id !== claim.id) {
+          throw oauthError("BufferReauthorizationRequiredError", "A renovação Buffer foi substituída; reconecte a integração se necessário.");
+        }
+        data.tokens = rotated;
+        data.refresh_pending = null;
+      });
+    } catch {
+      // The provider may already have invalidated the old token. If persistence is
+      // uncertain, do not retry it; successful OAuth authorization clears the marker.
+      throw oauthError("BufferReauthorizationRequiredError", "Não foi possível salvar a renovação Buffer; reconecte a integração para continuar.");
+    }
+    return rotated;
+  }
+
+  async function accessToken() {
+    const store = await getStore();
+    const { tokens } = await store.read();
+    if (!tokens?.access_token) throw oauthError("BufferAuthorizationRequiredError", "Conecte o Buffer para consultar os agendados.");
+    if (Number.isFinite(tokens.expires_at) && tokens.expires_at > clock() + ACCESS_TOKEN_SKEW_MS) return tokens.access_token;
+    if (!refreshInFlight) {
+      refreshInFlight = refreshTokens().finally(() => { refreshInFlight = null; });
+    }
+    const refreshed = await refreshInFlight;
+    return refreshed.access_token;
+  }
+
+  async function graphQL(query, variables = {}, { write = false } = {}) {
+    const token = await accessToken();
+    let response;
+    try {
+      response = await fetchImpl(GRAPHQL_ENDPOINT, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json" },
+        body: JSON.stringify({ query, variables }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS)
+      });
+    } catch {
+      // A write may have reached Buffer before the connection timed out. Never retry it.
+      throw oauthError(write ? "BufferWriteIndeterminateError" : "BufferUpstreamError", write
+        ? "O resultado da operação Buffer é indeterminado; verifique os posts antes de tentar novamente."
+        : "Não foi possível consultar a API Buffer.");
+    }
+    if (write && response.status >= 500) {
+      throw oauthError("BufferWriteIndeterminateError", "O resultado da operação Buffer é indeterminado; verifique os posts antes de tentar novamente.");
+    }
+    let payload;
+    try {
+      payload = await parseJsonResponse(response, "Buffer GraphQL API");
+    } catch (error) {
+      if (write) throw oauthError("BufferWriteIndeterminateError", "Resultado indeterminado; verifique os posts antes de tentar novamente.");
+      throw error;
+    }
+    if (Array.isArray(payload?.errors) && payload.errors.length) {
+      const code = payload.errors.find(item => typeof item?.extensions?.code === "string")?.extensions?.code;
+      if (code === "UNAUTHENTICATED" || code === "UNAUTHORIZED") {
+        throw oauthError("BufferReauthorizationRequiredError", "Buffer não autorizou a leitura; reconecte a integração.");
+      }
+      throw oauthError(write ? "BufferWriteIndeterminateError" : "BufferGraphQLError", write
+        ? "Buffer não confirmou a criação do post."
+        : "Buffer retornou um erro GraphQL ao consultar posts.");
+    }
+    return payload?.data;
+  }
+
+  const { channels, createPost: executeCreatePost, scheduledPosts } = createBufferOperations({ graphQL, requireConfigured, clock });
+
+  async function createPost(input, intentId) {
+    const store = await getStore();
+    // Route handlers require a client key; generated IDs preserve the direct helper's test API.
+    const effectiveIntentId = typeof intentId === "string" && intentId ? intentId : randomBytes(24).toString("hex");
+    return runIdempotentBufferWrite({
+      store,
+      intentId: effectiveIntentId,
+      payload: input,
+      execute: () => executeCreatePost(input),
+      clock
+    });
+  }
+
+  return {
+    status,
+    startAuthorization,
+    finishAuthorization,
+    scheduledPosts,
+    channels,
+    createPost,
+    // Exported for deterministic unit tests; rout
