@@ -78,3 +78,20 @@ test("Gemini UI reports status and response failures without losing the user's p
   assert.equal(elements["gemini-generate"].disabled, true);
   assert.equal(elements["gemini-prompt"].value, "");
 });
+
+
+test("Gemini generation 503 does not falsely report missing configuration", async () => {
+  const elements = runGeminiUi(async path => {
+    if (path.endsWith("/status")) return { configured: true, model: "gemini-3.8-flash" };
+    const error = new Error("O serviço Gemini está temporariamente indisponível.");
+    error.status = 503;
+    throw error;
+  });
+  await elements["gemini-status-check"].listeners.click();
+  elements["gemini-prompt"].value = "Meu rascunho";
+  await elements["gemini-generate"].listeners.click();
+  assert.equal(elements["gemini-output"].textContent, "O serviço Gemini está temporariamente indisponível.");
+  assert.equal(elements["gemini-integration-badge"].textContent, "Configurado");
+  assert.equal(elements["gemini-generate"].disabled, false);
+  assert.equal(elements["gemini-prompt"].value, "Meu rascunho");
+});

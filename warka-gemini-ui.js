@@ -65,9 +65,6 @@ if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutp
       setGeminiState('Pronto', 'Texto gerado' + (model ? ' com ' + model : '') + '. Nada foi enviado ao Metricool ou ao Buffer.', true);
     } catch (error) {
       geminiOutput.textContent = error?.message || 'Não foi possível gerar texto com o Gemini.';
-      if (error?.status === 503) {
-        setGeminiState('Não configurado', 'Gemini indisponível: confira GEMINI_API_KEY e GEMINI_MODEL nas variáveis do backend.');
-      }
     } finally {
       geminiBusy = false;
       geminiCheckButton.disabled = false;
