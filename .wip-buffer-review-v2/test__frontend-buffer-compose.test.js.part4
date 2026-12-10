@@ -1,0 +1,20 @@
+n'].disabled,true);
+  h.elements['buffer-compose-reconcile-confirm'].checked=true;
+  await h.api.bufferComposeReconcileIntent();
+  assert.equal(storage.has('warka-buffer-uncertain-intent-v1'),false);
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+  assert.match(h.elements['buffer-compose-status'].textContent,/Registro inválido recuperado após verificação manual/);
+});
+
+
+test('manual reconciliation remains blocked when storage cannot be read',async()=>{
+  const key='warka-buffer-uncertain-intent-v1';
+  const storage=new Map([[key,JSON.stringify({intentId:'pending-1',channel:'Canal',service:'twitter',attemptedAt:'2030-05-02T14:00:00.000Z',scheduledAt:null,mode:'addToQueue'})]]);
+  const h=createHarness(undefined,storage);h.storageFaults.get=true;
+  h.elements['buffer-compose-reconcile-confirm'].checked=true;
+  const result=await h.api.bufferComposeReconcileIntent();
+  assert.equal(result.error,'storage unavailable');
+  assert.equal(storage.has(key),true);
+  assert.equal(h.elements['buffer-compose-reconcile'].hidden,false);
+  assert.equal(h.calls.filter(call=>call.path==='/api/buffer/posts').length,0);
+});
