@@ -4,7 +4,7 @@ on:
   push:
     branches: [warka-dev]
   pull_request:
-    branches: [warka-dev]
+    branches: [main, warka-dev]
 
 jobs:
   test:
