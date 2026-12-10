@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 
-// Browsers parse each script tag separately; concatenation can hide syntax errors.
+// Parse each script separately as browsers do; concatenation can hide syntax errors.
 const sources=['warka-buffer-compose.js','warka-buffer-intent.js','warka-buffer-submit-lock.js','warka-buffer-submit.js','warka-buffer-submit-ui.js'].map(name=>({name,code:readFileSync(new URL(`../${name}`,import.meta.url),'utf8')}));
 const activeChannels={channels:[
   {id:'ch-1',name:'Conta segura',displayName:'Canal <img src=x>',service:'twitter',type:'profile',hasActiveMemberDevice:true,organizationId:'org-7'},
