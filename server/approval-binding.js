@@ -6,6 +6,8 @@ const DEFAULT_MAX_RECORDS = 1_000;
 const MAX_RECORDS = 10_000;
 const ID_PATTERN = /^[A-Za-z0-9_-]{1,256}$/;
 const HASH_PATTERN = /^[a-f0-9]{64}$/;
+const IMAGE_LIMIT = 10 * 1024 * 1024;
+const VIDEO_LIMIT = 50 * 1024 * 1024;
 
 function fail(code, status = 403) {
   const error = new Error("A aprovação vinculada não está disponível ou não corresponde à publicação.");
@@ -53,6 +55,52 @@ function normalizeBinding(input) {
 function digest(value) {
   return createHash("sha256").update(canonical(value), "utf8").digest("hex");
 }
+
+/** Inspect exact upload bytes; the extension is only an allow-listed hint, not MIME proof. */
+export function inspectMediaBytes({ filename, kind, bytes }) {
+  if (typeof filename !== "string" || filename.length > 128 || !/^[A-Za-z0-9._-]+$/.test(filename) ||
+      !Buffer.isBuffer(bytes) || bytes.length === 0) throw new TypeError("Invalid media bytes");
+  const lower = filename.toLowerCase();
+  let mimeType;
+  if (kind === "image") {
+    const jpg = /\.jpe?g$/.test(lower) && bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const png = /\.png$/.test(lower) && bytes.length >= 8 && bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    if (bytes.length > IMAGE_LIMIT || !(jpg || png)) throw new TypeError("Invalid image media");
+    mimeType = jpg ? "image/jpeg" : "image/png";
+  } else if (kind === "video") {
+    const mp4 = /\.mp4$/.test(lower) && bytes.length >= 12 && bytes.toString("ascii", 4, 8) === "ftyp";
+    if (bytes.length > VIDEO_LIMIT || !mp4) throw new TypeError("Invalid video media");
+    mimeType = "video/mp4";
+  } else throw new TypeError("Invalid media kind");
+  return { mimeType, byteLength: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
+}
+
+/** Build a canonical snapshot from the byte source that the server actually holds. */
+export function createMediaIntegritySnapshot({ binding: rawBinding, asset, filename, organizationId, bytes }) {
+  const sourceBinding = rawBinding && typeof rawBinding === "object" ? Object.fromEntries(Object.entries(rawBinding).filter(([key]) => key !== "version")) : rawBinding;
+  const binding = normalizeBinding(sourceBinding);
+  if (!binding.media || !asset || asset.id !== binding.media.id || asset.kind !== binding.media.kind ||
+      typeof organizationId !== "string" || organizationId !== binding.accountId) {
+    throw new TypeError("Media does not match its approval binding");
+  }
+  const inspected = inspectMediaBytes({ filename, kind: asset.kind, bytes });
+  if (!equalDigest(inspected.sha256, binding.media.sha256)) throw new TypeError("Media digest mismatch");
+  const snapshot = {
+    version: 1,
+    asset: { id: asset.id, kind: asset.kind },
+    media: { sha256: inspected.sha256, mimeType: inspected.mimeType, byteLength: inspected.byteLength },
+    organizationId,
+    provider: binding.provider,
+    accountId: binding.accountId,
+    channelId: binding.channelId,
+    text: binding.text,
+    mode: binding.mode,
+    scheduledAt: binding.scheduledAt,
+    schedulingType: binding.schedulingType
+  };
+  return { ...snapshot, snapshotHash: digest(snapshot) };
+}
+
 function equalDigest(a, b) {
   if (typeof a !== "string" || typeof b !== "string" || !HASH_PATTERN.test(a) || !HASH_PATTERN.test(b)) return false;
   return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
@@ -75,14 +123,23 @@ export function createApprovalBinding({ clock = () => Date.now(), ttlMs = DEFAUL
     }
   }
 
+  async function integrityHash(binding) {
+    if (!binding.media) return null;
+    if (typeof verifyMediaIntegrity !== "function") fail("media_integrity_unavailable", 503);
+    let evidence;
+    try {
+      evidence = await verifyMediaIntegrity({ asset: binding.media, accountId: binding.accountId, channelId: binding.channelId, binding });
+    } catch { fail("media_integrity_unavailable", 503); }
+    if (!evidence || typeof evidence !== "object" || !Buffer.isBuffer(evidence.bytes)) fail("media_integrity_unavailable", 503);
+    try {
+      return createMediaIntegritySnapshot({ binding, asset: binding.media, filename: evidence.filename, organizationId: evidence.organizationId, bytes: evidence.bytes }).snapshotHash;
+    } catch { fail("media_integrity_mismatch", 409); }
+  }
+
   async function issue({ binding: input, actorId }) {
     const binding = normalizeBinding(input);
     if (typeof actorId !== "string" || !actorId.trim() || actorId.length > 256) fail("actor_required", 401);
-    if (binding.media) {
-      let verified = false;
-      try { verified = typeof verifyMediaIntegrity === "function" && await verifyMediaIntegrity({ asset: binding.media, accountId: binding.accountId, channelId: binding.channelId }); } catch {}
-      if (verified !== true) fail("media_integrity_unavailable", 503);
-    }
+    const mediaSnapshotHash = await integrityHash(binding);
     const now = clock();
     // Bound process-local memory when authenticated clients request approvals
     // but never consume them. Expired approvals (including completed ones) no
@@ -90,7 +147,7 @@ export function createApprovalBinding({ clock = () => Date.now(), ttlMs = DEFAUL
     removeExpiredRecords(now);
     if (records.size >= maxRecords) fail("approval_capacity", 503);
     const approvalId = randomBytes(32).toString("base64url");
-    const bindingHash = digest(binding);
+    const bindingHash = digest(mediaSnapshotHash ? { binding, mediaSnapshotHash } : binding);
     records.set(approvalId, { approvalId, actorId, binding, bindingHash, createdAt: now, expiresAt: now + ttlMs, state: "pending", idempotencyKey: null, result: undefined });
     return { approvalId, bindingHash, expiresAt: new Date(now + ttlMs).toISOString() };
   }
@@ -121,12 +178,11 @@ export function createApprovalBinding({ clock = () => Date.now(), ttlMs = DEFAUL
     if (record.actorId !== actorId) fail("actor_mismatch", 403);
     if (record.expiresAt <= clock() && record.state !== "completed") { record.state = "expired"; fail("challenge_expired", 410); }
     const binding = normalizeBinding(input);
-    if (binding.media) {
-      let verified = false;
-      try { verified = typeof verifyMediaIntegrity === "function" && await verifyMediaIntegrity({ asset: binding.media, accountId: binding.accountId, channelId: binding.channelId }); } catch {}
-      if (verified !== true) fail("media_integrity_unavailable", 503);
-    }
-    const hash = digest(binding);
+    const mediaSnapshotHash = await integrityHash(binding);
+    const hash = digest(mediaSnapshotHash ? { binding, mediaSnapshotHash } : binding);
+    // The media check may take longer than the remaining lifetime. Never
+    // start a dispatch after the approval expires during that async check.
+    if (record.expiresAt <= clock() && record.state !== "completed") { record.state = "expired"; fail("challenge_expired", 410); }
     if (!equalDigest(hash, record.bindingHash)) fail("payload_changed", 409);
     if (typeof idempotencyKey !== "string" || !/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) fail("idempotency_key_required", 400);
     if (record.state === "completed") {
