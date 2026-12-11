@@ -32,18 +32,14 @@ test('crash before or after Buffer send remains ambiguous, preserves attempt, an
       await assert.rejects(restarted.claimFallback({intentId:id,attemptId:`retry-${crashPoint}`}),expectCode('fallback_not_authorized'));
       assert.equal((await restarted.get(id)).state,'reconciliation_required');
       assert.equal((await restarted.get(id)).history.filter(event=>event.type==='buffer_attempt_claimed').length,1);
-      await restarted.reconcile({
-        intentId:id,
-        resolution:'no_publication_verified',
-        typedConfirmation:await restarted.getReconciliationChallenge(id,'no_publication_verified'),
-        evidenceRef:`manual-review-${crashPoint}`
-      });
-      await restarted.authorizeFallback({intentId:id,typedConfirmation:await restarted.getFallbackConsentChallenge(id)});
-      await restarted.claimFallback({intentId:id,attemptId:`retry-${crashPoint}`});
-      const retried=await restarted.get(id);
-      assert.equal(retried.state,'buffer_submission_claimed','validator replays recovery followed by verified no-post and fresh consent');
-      assert.equal(retried.fallbackAttempt.sequence,2,'recovery preserves attempt sequence');
-      assert.equal(retried.history.filter(event=>event.type==='manual_recovery_to_reconciliation').length,1);
+      await assert.rejects(restarted.getReconciliationChallenge(id,'no_publication_verified'),expectCode('invalid_reconciliation'));
+      await assert.rejects(restarted.reconcile({intentId:id,resolution:'no_publication_verified',typedConfirmation:'typed',evidenceRef:`manual-review-${crashPoint}`}),expectCode('invalid_reconciliation'));
+      await assert.rejects(restarted.authorizeFallback({intentId:id,typedConfirmation:'PUBLICAR NO BUFFER'}),expectCode('fallback_not_eligible'));
+      await assert.rejects(restarted.claimFallback({intentId:id,attemptId:`retry-${crashPoint}`}),expectCode('fallback_not_authorized'));
+      const stillPaused=await restarted.get(id);
+      assert.equal(stillPaused.state,'reconciliation_required');
+      assert.equal(stillPaused.fallbackAttempt.sequence,1,'a crash/timeout never permits a second attempt');
+      assert.equal(stillPaused.history.filter(event=>event.type==='manual_recovery_to_reconciliation').length,1);
       await f.a.update(async state=>{
         const recovery=state.intents[id].history.find(event=>event.type==='manual_recovery_to_reconciliation');
         recovery.provider='metricool';
