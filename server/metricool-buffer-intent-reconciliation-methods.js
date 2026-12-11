@@ -11,7 +11,7 @@ function reconciliationMatchesProvider(intent, resolution) {
     (provider === "buffer" && resolution === "buffer_accepted");
 }
 
-export function createReconciliationMethods({ store, withIntent, now, record, verifyProviderOutcome }) {
+export function createReconciliationMethods({ store, withVerifiedIntent, now, record, verifyProviderOutcome }) {
   return {
     async getReconciliationChallenge(intentId, resolution) {
       if (!validLocalId(intentId)) fail("invalid_identity", "Identidade estável da intenção inválida.");
@@ -41,11 +41,18 @@ export function createReconciliationMethods({ store, withIntent, now, record, ve
     },
 
     async reconcile({ intentId, resolution, typedConfirmation, evidenceRef } = {}) {
-      return withIntent(intentId, async intent => {
+      if (resolution === "no_publication_verified") {
+        fail("invalid_reconciliation", "Uma referência livre ou ausência em listagem não prova que o provedor não publicou; fallback permanece bloqueado.");
+      }
+      return withVerifiedIntent(intentId, intent => {
+        const provider = intent.state === "buffer_rejected_before_send" ? "buffer" : intent.pause?.provider;
+        const attemptId = intent.pause?.attemptId || intent.fallbackAttempt?.attemptId;
+        return {
+          provider, resolution, verifier: verifyProviderOutcome,
+          ...(provider === "buffer" ? { attemptId } : {})
+        };
+      }, intent => {
         const expected = `${RECONCILE_PREFIX} ${intent.intentId} ${intent.payloadHash.slice(0, 12)} ${resolution}`;
-        if (resolution === "no_publication_verified") {
-          fail("invalid_reconciliation", "Uma referência livre ou ausência em listagem não prova que o provedor não publicou; fallback permanece bloqueado.");
-        }
         if (!["reconciliation_required", "buffer_rejected_before_send"].includes(intent.state) ||
             !["metricool_published", "buffer_accepted"].includes(resolution) ||
             !reconciliationMatchesProvider(intent, resolution) ||
@@ -57,15 +64,13 @@ export function createReconciliationMethods({ store, withIntent, now, record, ve
         if (provider === "buffer" && !validLocalId(attemptId)) {
           fail("invalid_reconciliation", "A conciliação Buffer exige identidade da tentativa persistida.");
         }
-        await requireVerifiedProviderOutcome(verifyProviderOutcome, {
-          provider, intent, resolution,
-          ...(provider === "buffer" ? { attemptId } : {})
-        });
-        const at = now();
-        intent.reconciliation = { at, resolution, evidenceRef: evidenceRef.trim(), payloadHash: intent.payloadHash };
-        if (resolution === "metricool_published") intent.state = "metricool_published";
-        else if (resolution === "buffer_accepted") intent.state = "buffer_accepted";
-        record(intent, "human_reconciliation", { resolution, evidenceRef: evidenceRef.trim() }, at);
+        const normalizedEvidence = evidenceRef.trim();
+        return current => {
+          const at = now();
+          current.reconciliation = { at, resolution, evidenceRef: normalizedEvidence, payloadHash: current.payloadHash };
+          current.state = resolution === "metricool_published" ? "metricool_published" : "buffer_accepted";
+          record(current, "human_reconciliation", { resolution, evidenceRef: normalizedEvidence }, at);
+        };
       });
     }
   };

@@ -7,7 +7,23 @@ import {
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, writeFileSync, chmodSync, unlinkSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 let sharedPool;
+// Only these server-owned implementations qualify for provider verification.
+// A caller-supplied atomicUpdate method is not evidence that it is atomic.
+const VERIFIED_ATOMIC_STORES = new WeakSet();
+const POSTGRES_CONSTRUCTION_TOKEN = Symbol("server postgres store constructor");
 const EMPTY_STATE = () => ({ version: 1, tokens: null, pending: null, intents: {} });
+const MAX_CLEAR_STATE_BYTES = 16 * 1024 * 1024;
+
+export function supportsVerifiedAtomicUpdates(store) {
+  if (!VERIFIED_ATOMIC_STORES.has(store)) return false;
+  const prototype = Object.getPrototypeOf(store);
+  const requiredMethods = prototype === EncryptedBufferFileStore.prototype
+    ? ["readWithGeneration", "atomicUpdate", "update", "acquireFileLock"]
+    : prototype === EncryptedBufferPostgresStore.prototype
+      ? ["readWithGeneration", "atomicUpdate", "update"]
+      : null;
+  return requiredMethods !== null && requiredMethods.every(name => !Object.hasOwn(store, name));
+}
 
 function encryptionKey(secret) {
   if (typeof secret !== "string" || Buffer.byteLength(secret, "utf8") < 32) {
@@ -16,12 +32,25 @@ function encryptionKey(secret) {
   return createHash("sha256").update(secret, "utf8").digest();
 }
 
-function encryptState(state, key) {
+function generationAAD(generation) {
+  return Buffer.from(`warka-buffer-store-v1:generation:${generation}`, "utf8");
+}
+
+function encryptState(state, key, generation = 0) {
+  const serialized = JSON.stringify(state);
+  if (typeof serialized !== "string" || Buffer.byteLength(serialized, "utf8") > MAX_CLEAR_STATE_BYTES) {
+    const error = new Error("Armazenamento Buffer excedeu o limite de 16 MiB; gravação bloqueada.");
+    error.code = "ERR_BUFFER_STATE_TOO_LARGE";
+    throw error;
+  }
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", key, iv);
-  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(state), "utf8"), cipher.final()]);
+  cipher.setAAD(generationAAD(generation));
+  const ciphertext = Buffer.concat([cipher.update(serialized, "utf8"), cipher.final()]);
   return JSON.stringify({
     version: 1,
+    // Store generation is envelope metadata, not mutable request/state data.
+    generation,
     iv: iv.toString("base64"),
     tag: cipher.getAuthTag().toString("base64"),
     data: ciphertext.toString("base64")
@@ -33,7 +62,10 @@ function decryptState(raw, key) {
   if (envelope?.version !== 1 || typeof envelope.iv !== "string" || typeof envelope.tag !== "string" || typeof envelope.data !== "string") {
     throw new Error("Armazenamento Buffer inválido.");
   }
+  const generation = envelope.generation === undefined ? 0 : envelope.generation;
+  if (!Number.isSafeInteger(generation) || generation < 0) throw new Error("Geração do armazenamento Buffer inválida.");
   const decipher = createDecipheriv("aes-256-gcm", key, Buffer.from(envelope.iv, "base64"));
+  if (envelope.generation !== undefined) decipher.setAAD(generationAAD(generation));
   decipher.setAuthTag(Buffer.from(envelope.tag, "base64"));
   const clear = Buffer.concat([decipher.update(Buffer.from(envelope.data, "base64")), decipher.final()]);
   const state = JSON.parse(clear.toString("utf8"));
@@ -43,7 +75,24 @@ function decryptState(raw, key) {
   }
   // Backwards-compatible encrypted store migration; keep all fields in the same envelope.
   if (!state.intents) state.intents = {};
-  return state;
+  return { state, generation };
+}
+
+function nextGeneration(generation) {
+  if (!Number.isSafeInteger(generation) || generation < 0 || generation === Number.MAX_SAFE_INTEGER) {
+    const error = new Error("Geração do armazenamento Buffer inválida ou esgotada; gravação bloqueada.");
+    error.code = "ERR_BUFFER_STORE_GENERATION_INVALID";
+    throw error;
+  }
+  return generation + 1;
+}
+
+function assertExpectedGeneration(actual, expected) {
+  if (expected !== undefined && (!Number.isSafeInteger(expected) || expected < 0 || actual !== expected)) {
+    const error = new Error("O armazenamento mudou durante a verificação; gravação bloqueada.");
+    error.code = "ERR_BUFFER_STORE_GENERATION_CHANGED";
+    throw error;
+  }
 }
 
 export class EncryptedBufferFileStore {
@@ -51,11 +100,16 @@ export class EncryptedBufferFileStore {
     this.key = encryptionKey(secret);
     this.filePath = resolve(filePath);
     this.queue = Promise.resolve();
+    VERIFIED_ATOMIC_STORES.add(this);
+  }
+
+  readWithGeneration() {
+    if (!existsSync(this.filePath)) return { state: EMPTY_STATE(), generation: 0 };
+    return decryptState(readFileSync(this.filePath, "utf8"), this.key);
   }
 
   read() {
-    if (!existsSync(this.filePath)) return EMPTY_STATE();
-    return decryptState(readFileSync(this.filePath, "utf8"), this.key);
+    return this.readWithGeneration().state;
   }
 
   async acquireFileLock() {
@@ -82,18 +136,30 @@ export class EncryptedBufferFileStore {
     }
   }
 
-  async update(mutator) {
+  atomicUpdate(mutator, options) {
+    // The expected envelope generation is checked under the same lock as commit.
+    return this.update(mutator, options);
+  }
+
+  async update(mutator, { expectedGeneration } = {}) {
     const operation = this.queue.then(async () => {
       const releaseLock = await this.acquireFileLock();
+      let temporary;
       try {
-        const state = this.read();
+        const stored = this.readWithGeneration();
+        assertExpectedGeneration(stored.generation, expectedGeneration);
+        const state = stored.state;
         await mutator(state);
-        const temporary = `${this.filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
-        writeFileSync(temporary, encryptState(state, this.key), { mode: 0o600, flag: "wx" });
+        const generation = nextGeneration(stored.generation);
+        temporary = `${this.filePath}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+        writeFileSync(temporary, encryptState(state, this.key, generation), { mode: 0o600, flag: "wx" });
         chmodSync(temporary, 0o600);
         renameSync(temporary, this.filePath);
         return state;
       } finally {
+        if (temporary) {
+          try { unlinkSync(temporary); } catch {}
+        }
         releaseLock();
       }
     });
@@ -109,7 +175,7 @@ export class EncryptedBufferPostgresStore {
     const { default: pg } = await import("pg");
     const { Pool } = pg;
     if (!sharedPool) sharedPool = new Pool({ connectionString, max: 3, idleTimeoutMillis: 30_000 });
-    const store = new EncryptedBufferPostgresStore(sharedPool, key);
+    const store = new EncryptedBufferPostgresStore(sharedPool, key, POSTGRES_CONSTRUCTION_TOKEN);
     await store.pool.query(`
       CREATE TABLE IF NOT EXISTS warka_buffer_oauth_state (
         id SMALLINT PRIMARY KEY CHECK (id = 1),
@@ -119,32 +185,48 @@ export class EncryptedBufferPostgresStore {
     `);
     await store.pool.query(
       "INSERT INTO warka_buffer_oauth_state (id, envelope, updated_at) VALUES (1, $1, NOW()) ON CONFLICT (id) DO NOTHING",
-      [encryptState(EMPTY_STATE(), key)]
+      [encryptState(EMPTY_STATE(), key, 0)]
     );
     return store;
   }
 
-  constructor(pool, key) {
+  constructor(pool, key, constructionToken) {
+    if (constructionToken !== POSTGRES_CONSTRUCTION_TOKEN) {
+      throw new TypeError("O store Postgres deve ser criado por EncryptedBufferPostgresStore.create().");
+    }
     this.pool = pool;
     this.key = key;
+    VERIFIED_ATOMIC_STORES.add(this);
+  }
+
+  async readWithGeneration() {
+    const result = await this.pool.query("SELECT envelope FROM warka_buffer_oauth_state WHERE id = 1");
+    return result.rows[0] ? decryptState(result.rows[0].envelope, this.key) : { state: EMPTY_STATE(), generation: 0 };
   }
 
   async read() {
-    const result = await this.pool.query("SELECT envelope FROM warka_buffer_oauth_state WHERE id = 1");
-    return result.rows[0] ? decryptState(result.rows[0].envelope, this.key) : EMPTY_STATE();
+    return (await this.readWithGeneration()).state;
   }
 
-  async update(mutator) {
+  atomicUpdate(mutator, options) {
+    // The expected envelope generation is checked under the row lock.
+    return this.update(mutator, options);
+  }
+
+  async update(mutator, { expectedGeneration } = {}) {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       const result = await client.query("SELECT envelope FROM warka_buffer_oauth_state WHERE id = 1 FOR UPDATE");
-      const state = result.rows[0] ? decryptState(result.rows[0].envelope, this.key) : EMPTY_STATE();
+      const stored = result.rows[0] ? decryptState(result.rows[0].envelope, this.key) : { state: EMPTY_STATE(), generation: 0 };
+      assertExpectedGeneration(stored.generation, expectedGeneration);
+      const state = stored.state;
       await mutator(state);
+      const generation = nextGeneration(stored.generation);
       await client.query(
         `INSERT INTO warka_buffer_oauth_state (id, envelope, updated_at) VALUES (1, $1, NOW())
          ON CONFLICT (id) DO UPDATE SET envelope = EXCLUDED.envelope, updated_at = NOW()`,
-        [encryptState(state, this.key)]
+        [encryptState(state, this.key, generation)]
       );
       await client.query("COMMIT");
       return state;

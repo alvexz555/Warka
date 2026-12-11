@@ -112,9 +112,30 @@ function equalDigest(a, b) {
  * credential) before authorization can succeed. Restarting the process invalidates all
  * outstanding challenges, intentionally failing closed.
  */
-export function createApprovalBinding({ clock = () => Date.now(), ttlMs = DEFAULT_TTL_MS, maxRecords = DEFAULT_MAX_RECORDS, verifyHumanProof = null, verifyMediaIntegrity = null } = {}) {
+export function createApprovalBinding({ clock = () => Date.now(), ttlMs = DEFAULT_TTL_MS, maxRecords = DEFAULT_MAX_RECORDS, verifyHumanProof = null, verifyMediaIntegrity = null, dispatchers = null } = {}) {
   if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > MAX_TTL_MS) throw new TypeError("Invalid approval TTL");
   if (!Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > MAX_RECORDS) throw new TypeError("Invalid approval record limit");
+  // Dispatch authority is supplied only by trusted server configuration. Copy
+  // data properties into a private, frozen registry; never retain a mutable
+  // object that a caller could later change.
+  const trustedDispatchers = Object.create(null);
+  if (dispatchers !== null) {
+    if (!dispatchers || typeof dispatchers !== "object" || Array.isArray(dispatchers) ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(dispatchers))) {
+      throw new TypeError("Invalid trusted dispatcher registry");
+    }
+    for (const key of Reflect.ownKeys(dispatchers)) {
+      if (typeof key !== "string" || !["buffer", "metricool"].includes(key)) {
+        throw new TypeError("Invalid trusted dispatcher provider");
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(dispatchers, key);
+      if (!descriptor || !Object.hasOwn(descriptor, "value") || typeof descriptor.value !== "function") {
+        throw new TypeError("Invalid trusted dispatcher");
+      }
+      trustedDispatchers[key] = descriptor.value;
+    }
+  }
+  Object.freeze(trustedDispatchers);
   const records = new Map();
 
   function removeExpiredRecords(now) {
@@ -138,6 +159,8 @@ export function createApprovalBinding({ clock = () => Date.now(), ttlMs = DEFAUL
 
   async function issue({ binding: input, actorId }) {
     const binding = normalizeBinding(input);
+    if (binding.media) Object.freeze(binding.media);
+    Object.freeze(binding);
     if (typeof actorId !== "string" || !actorId.trim() || actorId.length > 256) fail("actor_required", 401);
     const mediaSnapshotHash = await integrityHash(binding);
     const now = clock();
@@ -172,7 +195,17 @@ export function createApprovalBinding({ clock = () => Date.now(), ttlMs = DEFAUL
     return true;
   }
 
-  async function consume({ approvalId, actorId, binding: input, idempotencyKey, dispatch }) {
+  async function consume(request) {
+    const allowedKeys = new Set(["approvalId", "actorId", "binding", "idempotencyKey"]);
+    if (!request || typeof request !== "object" || Array.isArray(request) ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(request))) {
+      fail("invalid_payload", 400);
+    }
+    for (const key of Reflect.ownKeys(request)) {
+      const descriptor = typeof key === "string" && allowedKeys.has(key) ? Object.getOwnPropertyDescriptor(request, key) : null;
+      if (!descriptor || !Object.hasOwn(descriptor, "value")) fail("invalid_payload", 400);
+    }
+    const { approvalId, actorId, binding: input, idempotencyKey } = request;
     const record = records.get(approvalId);
     if (!record) fail("challenge_unavailable", 409);
     if (record.actorId !== actorId) fail("actor_mismatch", 403);
@@ -190,11 +223,13 @@ export function createApprovalBinding({ clock = () => Date.now(), ttlMs = DEFAUL
       return record.result;
     }
     if (record.state !== "approved") fail(record.state === "in_flight" ? "approval_in_flight" : "approval_not_ready", 409);
-    if (typeof dispatch !== "function") fail("dispatch_unavailable", 503);
+    const trustedDispatch = trustedDispatchers[record.binding.provider];
+    if (typeof trustedDispatch !== "function") fail("dispatch_unavailable", 503);
     record.state = "in_flight";
     record.idempotencyKey = idempotencyKey;
     try {
-      const result = await dispatch(binding, idempotencyKey);
+      // Always route from the immutable approved record, never from request data.
+      const result = await trustedDispatch(record.binding, idempotencyKey);
       record.result = result;
       record.state = "completed";
       return result;

@@ -27,14 +27,16 @@ function isCanonicalBufferPayload(value) {
 
 export function validateStoredIntent(intent, key) {
   try {
-    if (!isRecord(intent) || intent.version !== 1 || intent.intentId !== key || !validLocalId(key) ||
+    if (!isRecord(intent) || intent.version !== 1 ||
+        (intent.revision !== undefined && (!Number.isSafeInteger(intent.revision) || intent.revision < 0)) ||
+        intent.intentId !== key || !validLocalId(key) ||
         !validReference(intent.sourceId) || intent.sourceId !== intent.sourceId.trim() ||
         !INTENT_STATES.has(intent.state) || typeof intent.payloadHash !== "string" ||
         !/^[a-f0-9]{64}$/.test(intent.payloadHash) || !isCanonicalBufferPayload(intent.bufferPayload) ||
         digest(intent.bufferPayload) !== intent.payloadHash) throw new Error("Invalid intent fields");
     validateIntentHistory(intent);
     const allowed = new Set([
-      "version", "intentId", "sourceId", "state", "bufferPayload", "payloadHash", "fallbackConsent",
+      "version", "revision", "intentId", "sourceId", "state", "bufferPayload", "payloadHash", "fallbackConsent",
       "fallbackAttempt", "createdAt", "updatedAt", "history", "metricoolEvidenceRef", "bufferEvidenceRef",
       "bufferPostId", "pause", "reconciliation"
     ]);
