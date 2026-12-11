@@ -77,4 +77,80 @@ export function inspectMediaBytes({ filename, kind, bytes }) {
 
 /** Build a canonical snapshot from the byte source that the server actually holds. */
 export function createMediaIntegritySnapshot({ binding: rawBinding, asset, filename, organizationId, bytes }) {
-  cons
+  const sourceBinding = rawBinding && typeof rawBinding === "object" ? Object.fromEntries(Object.entries(rawBinding).filter(([key]) => key !== "version")) : rawBinding;
+  const binding = normalizeBinding(sourceBinding);
+  if (!binding.media || !asset || asset.id !== binding.media.id || asset.kind !== binding.media.kind ||
+      typeof organizationId !== "string" || organizationId !== binding.accountId) {
+    throw new TypeError("Media does not match its approval binding");
+  }
+  const inspected = inspectMediaBytes({ filename, kind: asset.kind, bytes });
+  if (!equalDigest(inspected.sha256, binding.media.sha256)) throw new TypeError("Media digest mismatch");
+  const snapshot = {
+    version: 1,
+    asset: { id: asset.id, kind: asset.kind },
+    media: { sha256: inspected.sha256, mimeType: inspected.mimeType, byteLength: inspected.byteLength },
+    organizationId,
+    provider: binding.provider,
+    accountId: binding.accountId,
+    channelId: binding.channelId,
+    text: binding.text,
+    mode: binding.mode,
+    scheduledAt: binding.scheduledAt,
+    schedulingType: binding.schedulingType
+  };
+  return { ...snapshot, snapshotHash: digest(snapshot) };
+}
+
+function equalDigest(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || !HASH_PATTERN.test(a) || !HASH_PATTERN.test(b)) return false;
+  return timingSafeEqual(Buffer.from(a, "hex"), Buffer.from(b, "hex"));
+}
+
+/**
+ * In-memory, single-process approval ceremony primitive. A challenge is not human proof:
+ * production callers must supply a real verifier (for example, a registered WebAuthn
+ * credential) before authorization can succeed. Restarting the process invalidates all
+ * outstanding challenges, intentionally failing closed.
+ */
+export function createApprovalBinding({ clock = () => Date.now(), ttlMs = DEFAULT_TTL_MS, maxRecords = DEFAULT_MAX_RECORDS, verifyHumanProof = null, verifyMediaIntegrity = null, dispatchers = null } = {}) {
+  if (!Number.isSafeInteger(ttlMs) || ttlMs < 1 || ttlMs > MAX_TTL_MS) throw new TypeError("Invalid approval TTL");
+  if (!Number.isSafeInteger(maxRecords) || maxRecords < 1 || maxRecords > MAX_RECORDS) throw new TypeError("Invalid approval record limit");
+  // Dispatch authority is supplied only by trusted server configuration. Copy
+  // data properties into a private, frozen registry; never retain a mutable
+  // object that a caller could later change.
+  const trustedDispatchers = Object.create(null);
+  if (dispatchers !== null) {
+    if (!dispatchers || typeof dispatchers !== "object" || Array.isArray(dispatchers) ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(dispatchers))) {
+      throw new TypeError("Invalid trusted dispatcher registry");
+    }
+    for (const key of Reflect.ownKeys(dispatchers)) {
+      if (typeof key !== "string" || !["buffer", "metricool"].includes(key)) {
+        throw new TypeError("Invalid trusted dispatcher provider");
+      }
+      const descriptor = Object.getOwnPropertyDescriptor(dispatchers, key);
+      if (!descriptor || !Object.hasOwn(descriptor, "value") || typeof descriptor.value !== "function") {
+        throw new TypeError("Invalid trusted dispatcher");
+      }
+      trustedDispatchers[key] = descriptor.value;
+    }
+  }
+  Object.freeze(trustedDispatchers);
+  const records = new Map();
+
+  function removeExpiredRecords(now) {
+    for (const [id, record] of records) {
+      if (record.expiresAt <= now) records.delete(id);
+    }
+  }
+
+  async function integrityHash(binding) {
+    if (!binding.media) return null;
+    if (typeof verifyMediaIntegrity !== "function") fail("media_integrity_unavailable", 503);
+    let evidence;
+    try {
+      evidence = await verifyMediaIntegrity({ asset: binding.media, accountId: binding.accountId, channelId: binding.channelId, binding });
+    } catch { fail("media_integrity_unavailable", 503); }
+    if (!evidence || typeof evidence !== "object" || !Buffer.isBuffer(evidence.bytes)) fail("media_integrity_unavailable", 503);
+    try {
+      return createMediaIn
