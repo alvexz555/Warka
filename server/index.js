@@ -14,6 +14,7 @@ import { registerMetricoolCallRoute } from "./metricool-call-route.js";
 import { registerOAuthRoutes } from "./oauth-routes.js";
 import { registerScheduledPostsRoute } from "./metricool-scheduled-posts.js";
 import { createGeminiService } from "./gemini.js";
+import { createGeminiMetricoolTools } from "./gemini-metricool-tools.js";
 import { registerGeminiRoutes } from "./gemini-routes.js";
 import { createGeminiStartupSmokeTest } from "./gemini-smoke.js";
 import { createBufferIntegration } from "./buffer.js";
@@ -109,7 +110,10 @@ app.get("/api/admin/status", requireAdmin, (_, res) =>
 );
 
 registerOAuthRoutes({ app, requireAdmin, createMetricoolOAuthProvider, createClient, connectMetricool, frontendRedirect, metricoolUrl, metricoolSession, describeOAuthErrorSafe });
-registerGeminiRoutes({ app, requireAdmin, gemini });
+const geminiMetricoolTools = createGeminiMetricoolTools({
+  getClient: async () => (await metricoolSession.get()).client
+});
+registerGeminiRoutes({ app, requireAdmin, gemini, metricoolTools: geminiMetricoolTools });
 
 async function withMetricool(req, res, operation) {
   let mcpConnected = false;
