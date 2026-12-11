@@ -1,4 +1,4 @@
-import { assertMetricoolToolConfirmation } from "./metricool-tools.js";
+import { assertMetricoolReadOnlyToolCall, assertMetricoolToolConfirmation } from "./metricool-tools.js";
 
 export function registerMetricoolCallRoute({ app, requireAdmin, withMetricool, callTool }) {
   app.post("/api/metricool/call", requireAdmin, (req, res) => {
@@ -15,6 +15,7 @@ export function registerMetricoolCallRoute({ app, requireAdmin, withMetricool, c
       const { tools = [] } = await client.listTools();
       const tool = tools.find(item => item.name === name);
       if (!tool) throw new Error("Ferramenta não disponível neste servidor MCP. Atualize a lista de ferramentas e tente novamente.");
+      assertMetricoolReadOnlyToolCall(tool, args);
       return { ok: true, tool: name, result: await callTool(client, tool, args) };
     });
   });
