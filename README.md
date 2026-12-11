@@ -35,13 +35,14 @@ O backend inclui um adaptador server-side para a Gemini Developer API.
 2. Configure `GEMINI_API_KEY` no ambiente do backend. Nunca coloque a chave no frontend, no GitHub ou em uma requisição do navegador.
 3. Opcionalmente, configure `GEMINI_MODEL`. O valor padrão definido no backend é `gemini-3.8-flash`.
 4. Reinicie ou faça redeploy do backend após configurar as variáveis.
+5. Em Warka > Integrações, use **Verificar Gemini** e, quando o backend confirmar a configuração, envie uma solicitação de texto. O resultado aparece na própria tela para revisão; não há envio automático ao Metricool ou Buffer.
 
 ### Endpoints
 
-- `GET /api/gemini/status`: informa se a chave está configurada e qual modelo está selecionado.
-- `POST /api/gemini/generate`: recebe `{"prompt":"..."}` e retorna o texto gerado.
+- `GET /api/gemini/status`: informa se a chave está configurada e qual modelo está selecionado. Retorna `200` também quando não há chave, com `ok: false` e `configured: false` para a interface explicar a configuração pendente.
+- `POST /api/gemini/generate`: recebe `{"prompt":"..."}` e retorna o texto gerado (máximo de 12.000 caracteres).
 
-Ambos exigem `Authorization: Bearer <WARKA_ADMIN_TOKEN>`. As solicitações usam a Interactions API com `store: false`. O adaptador é stateless: cada solicitação é independente até que o Warka Core implemente seu próprio gerenciador de contexto e memória persistente.
+Ambos exigem `Authorization: Bearer <WARKA_ADMIN_TOKEN>`. As solicitações usam a Interactions API com `store: false`. O adaptador é stateless: cada solicitação é independente até que o Warka Core implemente seu próprio gerenciador de contexto e memória persistente. Erros detalhados do provedor não são repassados ao navegador nem registrados nos logs.
 
 ## Metricool MCP OAuth
 

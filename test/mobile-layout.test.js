@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const chromium = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome']
+const chromium = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']
   .find(existsSync);
 
-test('Integrações não estouram viewport mobile com textos extensos', { skip: !chromium && 'Chromium não está instalado' }, () => {
+test('Integrações não estouram viewport mobile com textos extensos', { skip: !chromium && !process.env.CI && 'Navegador não está instalado' }, () => {
+  assert.ok(chromium && existsSync(chromium), 'Navegador configurado não está disponível');
   const css = readFileSync(join(root, 'warka.css'), 'utf8');
   assert.ok(css, 'CSS deve existir');
 
@@ -51,8 +52,10 @@ test('Integrações não estouram viewport mobile com textos extensos', { skip: 
     const result = spawnSync(chromium, [
       '--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
       '--hide-scrollbars', '--window-size=500,900', '--virtual-time-budget=1000',
+      `--user-data-dir=${join(dir, 'chromium-profile')}`,
       '--dump-dom', `file://${page}`
     ], { encoding: 'utf8', timeout: 30000 });
+    assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr || 'Chromium failed');
     const json = [...result.stdout.matchAll(/<pre id="layout-result">([^<]+)<\/pre>/g)].at(-1)?.[1];
     assert.ok(json, 'layout measurements should be emitted by the page');

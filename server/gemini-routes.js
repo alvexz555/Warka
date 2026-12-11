@@ -1,7 +1,9 @@
+import { GeminiServiceError } from "./gemini.js";
+
 export function registerGeminiRoutes({ app, requireAdmin, gemini }) {
   app.get("/api/gemini/status", requireAdmin, (_, res) => {
     const status = gemini.status();
-    return res.status(status.configured ? 200 : 503).json({
+    return res.json({
       ok: status.configured,
       ...status
     });
@@ -24,13 +26,14 @@ export function registerGeminiRoutes({ app, requireAdmin, gemini }) {
         ? error.status
         : 502;
       console.error("Gemini request failed:", JSON.stringify({
-        name: error?.name || "Error",
-        status,
-        message: String(error?.message || "Falha sem mensagem").slice(0, 500)
+        name: error?.name === "GeminiServiceError" ? error.name : "Error",
+        status
       }));
       return res.status(status).json({
         ok: false,
-        error: error?.message || "Não foi possível concluir a solicitação ao Gemini."
+        error: error instanceof GeminiServiceError
+          ? error.message
+          : "Não foi possível concluir a solicitação ao Gemini."
       });
     }
   });

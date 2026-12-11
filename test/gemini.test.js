@@ -67,13 +67,14 @@ test("surfaces provider HTTP errors without leaking request credentials", async 
       ok: false,
       status: 429,
       async json() {
-        return { error: { message: "Rate limit exceeded" } };
+        return { error: { message: "private provider detail secret-key" } };
       }
     })
   });
   await assert.rejects(service.generate("teste"), error => {
     assert.equal(error.status, 429);
-    assert.match(error.message, /Rate limit/);
+    assert.match(error.message, /limite de solicitações.*atingido/i);
+    assert.doesNotMatch(error.message, /private provider detail/i);
     assert.equal(error.message.includes("secret-key"), false);
     return true;
   });
