@@ -15,6 +15,7 @@ import { registerOAuthRoutes } from "./oauth-routes.js";
 import { registerScheduledPostsRoute } from "./metricool-scheduled-posts.js";
 import { createGeminiService } from "./gemini.js";
 import { registerGeminiRoutes } from "./gemini-routes.js";
+import { createGeminiStartupSmokeTest } from "./gemini-smoke.js";
 import { createBufferIntegration } from "./buffer.js";
 import { registerBufferRoutes } from "./buffer-routes.js";
 import { createBufferAnalytics } from "./buffer-analytics.js";
@@ -205,4 +206,13 @@ registerBufferRoutes({
   analytics: createBufferAnalytics()
 });
 
-app.listen(port, "0.0.0.0", () => console.log("Warka backend listening on port " + port));
+const runGeminiStartupSmokeTest = createGeminiStartupSmokeTest({
+  // Temporary, non-secret, time-limited flag; unset it after the smoke test.
+  expiresAt: process.env.WARKA_GEMINI_SMOKE_TEST_EXPIRES_AT,
+  generate: prompt => gemini.generate(prompt)
+});
+
+app.listen(port, "0.0.0.0", () => {
+  console.log("Warka backend listening on port " + port);
+  void runGeminiStartupSmokeTest();
+});
