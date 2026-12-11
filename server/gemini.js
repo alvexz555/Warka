@@ -1,104 +1,127 @@
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const PROVIDER_STATUS_ALLOWLIST = new Set([
+ "INVALID_ARGUMENT", "UNAUTHENTICATED", "PERMISSION_DENIED", "NOT_FOUND",
+ "RESOURCE_EXHAUSTED", "FAILED_PRECONDITION", "ABORTED", "OUT_OF_RANGE",
+ "UNIMPLEMENTED", "INTERNAL", "UNAVAILABLE", "DATA_LOSS",
+ "CANCELLED", "UNKNOWN", "DEADLINE_EXCEEDED"
+]);
 
 export class GeminiServiceError extends Error {
-  constructor(message, status = null) {
-    super(message);
-    this.name = "GeminiServiceError";
-    this.status = status;
-  }
+ constructor(message, status = null, providerCode = null) {
+ super(message);
+ this.name = "GeminiServiceError";
+ this.status = status;
+ this.providerCode = typeof providerCode === "string" && PROVIDER_STATUS_ALLOWLIST.has(providerCode)
+ ? providerCode
+ : null;
+ }
+}
+
+function safeProviderCode(payload) {
+ const code = payload?.error?.status;
+ return typeof code === "string" && PROVIDER_STATUS_ALLOWLIST.has(code) ? code : null;
 }
 
 export function extractGeminiText(payload) {
-  if (typeof payload?.output_text === "string" && payload.output_text.trim()) {
-    return payload.output_text.trim();
-  }
-  const parts = Array.isArray(payload?.steps)
-    ? payload.steps.flatMap(step => Array.isArray(step?.content) ? step.content : [])
-    : [];
-  return parts
-    .filter(part => part?.type === "text" && typeof part.text === "string")
-    .map(part => part.text)
-    .join("\n")
-    .trim();
+ if (typeof payload?.output_text === "string" && payload.output_text.trim()) {
+ return payload.output_text.trim();
+ }
+ const parts = Array.isArray(payload?.steps)
+ ? payload.steps
+ .filter(step => step?.type === "model_output")
+ .flatMap(step => Array.isArray(step?.content) ? step.content : [])
+ : [];
+ return parts
+ .filter(part => part?.type === "text" && typeof part.text === "string")
+ .map(part => part.text)
+ .join("\n")
+ .trim();
 }
 
 export function createGeminiService({
-  apiKey = process.env.GEMINI_API_KEY || "",
-  model = process.env.GEMINI_MODEL || DEFAULT_MODEL,
-  fetchImpl = globalThis.fetch,
-  timeoutMs = 45_000
+ apiKey = process.env.GEMINI_API_KEY || "",
+ model = process.env.GEMINI_MODEL || DEFAULT_MODEL,
+ fetchImpl = globalThis.fetch,
+ timeoutMs = 45_000
 } = {}) {
-  function status() {
-    return {
-      provider: "google-gemini",
-      configured: Boolean(apiKey),
-      model
-    };
-  }
+ function status() {
+ return {
+ provider: "google-gemini",
+ configured: Boolean(apiKey),
+ model
+ };
+ }
 
-  async function generate(prompt) {
-    if (!apiKey) {
-      throw new GeminiServiceError("Gemini não configurado. Adicione GEMINI_API_KEY nas variáveis de ambiente do backend.", 503);
-    }
-    if (typeof fetchImpl !== "function") {
-      throw new GeminiServiceError("O ambiente do backend não oferece suporte a requisições HTTP.", 500);
-    }
+ async function generate(prompt) {
+ if (!apiKey) {
+ throw new GeminiServiceError("Gemini não configurado. Adicione GEMINI_API_KEY nas variáveis de ambiente do backend.", 503);
+ }
+ if (typeof fetchImpl !== "function") {
+ throw new GeminiServiceError("O ambiente do backend não oferece suporte a requisições HTTP.", 500);
+ }
 
-    let response;
-    try {
-      response = await fetchImpl(INTERACTIONS_URL, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey
-        },
-        body: JSON.stringify({
-          model,
-          input: prompt,
-          // Warka Core will own durable context; do not retain prompts in Gemini for this adapter.
-          store: false
-        }),
-        signal: AbortSignal.timeout(timeoutMs)
-      });
-    } catch (error) {
-      if (error?.name === "TimeoutError" || error?.name === "AbortError") {
-        throw new GeminiServiceError("A solicitação ao Gemini excedeu o tempo limite.", 504);
-      }
-      throw new GeminiServiceError("Não foi possível alcançar a API do Gemini.", 502);
-    }
+ let response;
+ try {
+ response = await fetchImpl(INTERACTIONS_URL, {
+ method: "POST",
+ headers: {
+ "Content-Type": "application/json",
+ "x-goog-api-key": apiKey
+ },
+ body: JSON.stringify({
+ model,
+ input: prompt,
+ // Warka Core will own durable context; do not retain prompts in Gemini for this adapter.
+ store: false
+ }),
+ signal: AbortSignal.timeout(timeoutMs)
+ });
+ } catch (error) {
+ if (error?.name === "TimeoutError" || error?.name === "AbortError") {
+ throw new GeminiServiceError("A solicitação ao Gemini excedeu o tempo limite.", 504);
+ }
+ throw new GeminiServiceError("Não foi possível alcançar a API do Gemini.", 502);
+ }
 
-    let payload;
-    try {
-      payload = await response.json();
-    } catch {
-      throw new GeminiServiceError("O Gemini retornou uma resposta inválida.", 502);
-    }
+ let payload = null;
+ try {
+ payload = await response.json();
+ } catch {
+ // Keep the HTTP status even when the provider returns non-JSON, without exposing its body.
+ if (!response.ok) {
+ throw new GeminiServiceError(
+ "A Gemini API está indisponível no momento. Tente novamente mais tarde.",
+ response.status
+ );
+ }
+ throw new GeminiServiceError("O Gemini retornou uma resposta inválida.", 502);
+ }
 
-    if (!response.ok) {
-      // Provider error bodies are untrusted and can echo request data. Never pass them
-      // to the browser or logs (which also keeps credentials/prompts out of diagnostics).
-      const messages = {
-        400: "A Gemini API recusou a solicitação. Revise o prompt e o modelo configurado.",
-        401: "A autenticação da Gemini API foi recusada. Revise a configuração do backend.",
-        403: "O backend não tem acesso à Gemini API. Revise as permissões da configuração.",
-        404: "O modelo configurado não foi encontrado na Gemini API. Revise GEMINI_MODEL.",
-        429: "O limite de solicitações da Gemini API foi atingido. Tente novamente mais tarde."
-      };
-      const message = messages[response.status]
-        || (response.status >= 500
-          ? "A Gemini API está indisponível no momento. Tente novamente mais tarde."
-          : `A Gemini API recusou a solicitação (HTTP ${response.status}).`);
-      throw new GeminiServiceError(message, response.status);
-    }
+ if (!response.ok) {
+ // Provider error bodies are untrusted and can echo request data. Never pass them
+ // to the browser or logs (which also keeps credentials/prompts out of diagnostics).
+ const messages = {
+ 400: "A Gemini API recusou a solicitação. Revise o prompt e o modelo configurado.",
+ 401: "A autenticação da Gemini API foi recusada. Revise a configuração do backend.",
+ 403: "O backend não tem acesso à Gemini API. Revise as permissões da configuração.",
+ 404: "O modelo configurado não foi encontrado na Gemini API. Revise GEMINI_MODEL.",
+ 429: "O limite de solicitações da Gemini API foi atingido. Tente novamente mais tarde."
+ };
+ const message = messages[response.status]
+ || (response.status >= 500
+ ? "A Gemini API está indisponível no momento. Tente novamente mais tarde."
+ : `A Gemini API recusou a solicitação (HTTP ${response.status}).`);
+ throw new GeminiServiceError(message, response.status, safeProviderCode(payload));
+ }
 
-    const text = extractGeminiText(payload);
-    if (!text) {
-      throw new GeminiServiceError("O Gemini concluiu a solicitação, mas não retornou texto utilizável.", 502);
-    }
+ const text = extractGeminiText(payload);
+ if (!text) {
+ throw new GeminiServiceError("O Gemini concluiu a solicitação, mas não retornou texto utilizável.", 502);
+ }
 
-    return { text, model, interactionId: payload.id || null };
-  }
+ return { text, model, interactionId: payload.id || null };
+ }
 
-  return { status, generate };
+ return { status, generate };
 }
