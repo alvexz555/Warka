@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { registerGeminiRoutes } from "../server/gemini-routes.js";
 
-function buildRoutes({ gemini, authorized = true }) {
+function buildRoutes({ gemini, metricoolTools = null, authorized = true }) {
   const routes = new Map();
   const app = {
     get: (path, ...handlers) => routes.set(`GET ${path}`, handlers),
@@ -11,7 +11,8 @@ function buildRoutes({ gemini, authorized = true }) {
   registerGeminiRoutes({
     app,
     requireAdmin: (_req, res, next) => authorized ? next() : res.status(401).json({ error: "Não autorizado." }),
-    gemini
+    gemini,
+    metricoolTools
   });
   return routes;
 }
@@ -73,4 +74,47 @@ test("generation returns only output text and safe provider errors", async () =>
   assert.equal(failed.statusCode, 502);
   assert.equal(failed.body.error, "Não foi possível concluir a solicitação ao Gemini.");
   assert.doesNotMatch(JSON.stringify(failed.body), /do-not-leak-this-secret/);
+});
+
+
+
+test("Metricool tools are opt-in per request and require boolean true", async () => {
+  const createCalls = [];
+  const generations = [];
+  const routes = buildRoutes({
+    metricoolTools: { createRequestTools(options) { createCalls.push(options); return { declarations: [], execute: async () => {} }; } },
+    gemini: { status() {}, async generate(prompt, options) { generations.push({ prompt, options }); return { text: "ok" }; } }
+  });
+  for (const value of [undefined, false, 1, "true"]) {
+    const body = { prompt: "Escreva" };
+    if (value !== undefined) body.useMetricool = value;
+    const res = await invoke(routes, "POST", "/api/gemini/generate", { body });
+    assert.equal(res.statusCode, 200);
+  }
+  assert.equal(createCalls.length, 0);
+  assert.ok(generations.every(({ options }) => Object.keys(options).length === 0));
+
+  const optedIn = await invoke(routes, "POST", "/api/gemini/generate", { body: { prompt: "Consulte marcas", useMetricool: true } });
+  assert.equal(optedIn.statusCode, 200);
+  assert.deepEqual(createCalls, [undefined]);
+  assert.deepEqual(Object.keys(generations.at(-1).options), ["metricoolTools"]);
+});
+
+test("reports Metricool tool failure distinctly without exposing upstream details", async () => {
+  const routes = buildRoutes({
+    metricoolTools: { createRequestTools() { return { declarations: [], execute: async () => {} }; } },
+    gemini: { status() {}, async generate() {
+      const error = new Error("A consulta de leitura Metricool falhou ou foi recusada.");
+      error.name = "GeminiToolExecutionError";
+      error.code = "metricool_tool_failed";
+      error.toolName = "get_brands";
+      throw error;
+    } }
+  });
+  const res = await invoke(routes, "POST", "/api/gemini/generate", { body: { prompt: "Consulte minhas marcas", useMetricool: true } });
+  assert.equal(res.statusCode, 502);
+  assert.deepEqual(res.body, {
+    ok: false, toolFailed: true, tool: "get_brands", code: "metricool_tool_failed",
+    error: "A consulta de leitura Metricool falhou ou foi recusada."
+  });
 });
