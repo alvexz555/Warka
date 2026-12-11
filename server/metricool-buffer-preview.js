@@ -38,7 +38,7 @@ function findPosts(value, depth = 0) {
     return null;
   }
   if (!isRecord(value)) return null;
-  for (const key of ["posts", "scheduledPosts", "scheduled_posts", "items", "data", "result", "structuredContent", "content"]) {
+  for (const key of ["posts", "scheduledPosts", "scheduled_posts", "items", "data", "result", "structuredContent", "content", "text"]) {
     if (!Object.hasOwn(value, key)) continue;
     const found = findPosts(value[key], depth + 1);
     if (found) return found;
