@@ -20,9 +20,19 @@ export class GeminiServiceError extends Error {
   }
 }
 
+const PROVIDER_CODE_ALLOWLIST = new Map([
+  // Interactions API uses lower-case machine codes; normalize only documented values.
+  ["service_unavailable", "UNAVAILABLE"]
+]);
+
 function safeProviderCode(payload) {
-  const code = payload?.error?.status;
-  return typeof code === "string" && PROVIDER_STATUS_ALLOWLIST.has(code) ? code : null;
+  const code = payload?.error?.code;
+  if (typeof code === "string" && PROVIDER_CODE_ALLOWLIST.has(code)) {
+    return PROVIDER_CODE_ALLOWLIST.get(code);
+  }
+
+  const status = payload?.error?.status;
+  return typeof status === "string" && PROVIDER_STATUS_ALLOWLIST.has(status) ? status : null;
 }
 
 export function extractGeminiText(payload) {

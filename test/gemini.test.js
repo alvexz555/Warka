@@ -109,6 +109,83 @@ test("retries one explicit 503 UNAVAILABLE response and then returns generated t
   assert.deepEqual(delays, [1_000]);
 });
 
+test("retries one official Interactions service_unavailable code", async () => {
+  let calls = 0;
+  const delays = [];
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: false,
+          status: 503,
+          async json() {
+            return { error: { code: "service_unavailable", message: "private provider detail" } };
+          }
+        };
+      }
+      return {
+        ok: true,
+        async json() { return { output_text: "Resposta recuperada" }; }
+      };
+    },
+    sleepImpl: async milliseconds => delays.push(milliseconds)
+  });
+
+  const result = await service.generate("prompt privado");
+  assert.equal(result.text, "Resposta recuperada");
+  assert.equal(calls, 2);
+  assert.deepEqual(delays, [1_000]);
+});
+
+test("does not retry a 503 with missing or unrecognized provider status", async () => {
+  for (const error of [{}, { code: "temporary_outage" }, { status: "UNRECOGNIZED" }]) {
+    let calls = 0;
+    const service = createGeminiService({
+      apiKey: "secret-key",
+      fetchImpl: async () => {
+        calls += 1;
+        return {
+          ok: false,
+          status: 503,
+          async json() { return { error }; }
+        };
+      },
+      sleepImpl: async () => assert.fail("ambiguous provider status must not be retried")
+    });
+
+    await assert.rejects(service.generate("private prompt"), error => {
+      assert.equal(error.status, 503);
+      return true;
+    });
+    assert.equal(calls, 1);
+  }
+});
+
+test("does not retry UNAVAILABLE provider status unless HTTP status is exactly 503", async () => {
+  let calls = 0;
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    fetchImpl: async () => {
+      calls += 1;
+      return {
+        ok: false,
+        status: 502,
+        async json() { return { error: { status: "UNAVAILABLE" } }; }
+      };
+    },
+    sleepImpl: async () => assert.fail("non-503 HTTP status must not be retried")
+  });
+
+  await assert.rejects(service.generate("private prompt"), error => {
+    assert.equal(error.status, 502);
+    assert.equal(error.providerCode, "UNAVAILABLE");
+    return true;
+  });
+  assert.equal(calls, 1);
+});
+
 test("caps repeated 503 UNAVAILABLE responses at one retry", async () => {
   let calls = 0;
   const delays = [];
