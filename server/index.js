@@ -17,7 +17,8 @@ import { createGeminiService } from "./gemini.js";
 import { registerGeminiRoutes } from "./gemini-routes.js";
 import { createGeminiStartupSmokeTest } from "./gemini-smoke.js";
 import { createBufferIntegration } from "./buffer.js";
-import { registerBufferRoutes } from "./buffer-routes.js";
+import { registerBufferRoutes, requireBufferWriteProtection } from "./buffer-routes.js";
+import { registerMetricoolBufferTransferRoute } from "./metricool-buffer-transfer.js";
 import { createBufferAnalytics } from "./buffer-analytics.js";
 
 const app = express();
@@ -199,11 +200,25 @@ registerScheduledPostsRoute({
 
 registerMetricoolCallRoute({ app, requireAdmin, withMetricool, callTool: callMetricoolTool });
 
+const bufferIntegration = createBufferIntegration();
 registerBufferRoutes({
   app,
   requireAdmin,
-  buffer: createBufferIntegration(),
+  buffer: bufferIntegration,
   analytics: createBufferAnalytics()
+});
+
+// Metricool -> Buffer fallback transfer. Dry-run by default; execute needs
+// explicit human confirmation in the request body. No media resolver is
+// wired yet, so media items report pending_manual instead of publishing
+// without their media (see server/TRANSFER.md).
+registerMetricoolBufferTransferRoute({
+  app,
+  requireAdmin,
+  requireWriteProtection: requireBufferWriteProtection,
+  withMetricool,
+  callTool: callMetricoolTool,
+  buffer: bufferIntegration
 });
 
 const runGeminiStartupSmokeTest = createGeminiStartupSmokeTest({
