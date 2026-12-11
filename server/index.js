@@ -55,7 +55,7 @@ function describeSafeError(error) {
 }
 
 function requireAdmin(req, res, next) {
-  const supplied = (req.headers.authorization || "").replace(/^Bearer\\s+/i, "");
+  const supplied = (req.headers.authorization || "").replace(/^Bearer\s+/i, "");
   if (!adminToken) return res.status(503).json({ error: "WARKA_ADMIN_TOKEN não configurado no servidor." });
   const a = Buffer.from(supplied);
   const b = Buffer.from(adminToken);
