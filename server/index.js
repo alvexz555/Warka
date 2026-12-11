@@ -9,7 +9,7 @@ import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/
 import { createMetricoolOAuthProvider } from "./metricool-oauth.js";
 import { createMetricoolSessionManager } from "./metricool-session.js";
 import { evaluateOAuthFitness, describeOAuthErrorSafe } from "./oauth-fitness.js";
-import { callMetricoolTool, findBrandsTool, requiredToolArguments, hasOAuthCredentials } from "./metricool-tools.js";
+import { assertMetricoolReadOnlyToolCall, callMetricoolTool, findBrandsTool, hasOAuthCredentials } from "./metricool-tools.js";
 import { registerMetricoolCallRoute } from "./metricool-call-route.js";
 import { registerOAuthRoutes } from "./oauth-routes.js";
 import { registerScheduledPostsRoute } from "./metricool-scheduled-posts.js";
@@ -124,11 +124,12 @@ async function withMetricool(req, res, operation) {
       return res.status(409).json({ connected: false, error: error.message });
     }
     if (error?.name === "MetricoolToolExecutionError") {
-      return res.status(422).json({
+      return res.status(error.status || 422).json({
         connected: true,
         operationFailed: true,
         tool: error.toolName,
         error: error.message,
+        code: error.code || null,
         details: error.toolArguments || null
       });
     }
@@ -177,15 +178,9 @@ app.get("/api/metricool/brands", requireAdmin, (req, res) =>
       error.toolName = "brands";
       throw error;
     }
-    const schema = brandsTool.inputSchema || { type: "object", properties: {} };
-    const required = requiredToolArguments(brandsTool);
-    if (required.length) {
-      const error = new Error("A ferramenta de marcas exige argumentos. Selecione-a na lista de ferramentas e preencha os campos obrigatórios.");
-      error.name = "MetricoolToolExecutionError";
-      error.toolName = brandsTool.name;
-      error.toolArguments = { required, inputSchema: schema };
-      throw error;
-    }
+    // Brand retrieval is supported only for the exact zero-argument contract Warka uses.
+    // If the MCP advertises another shape, do not infer that it is a safe read.
+    assertMetricoolReadOnlyToolCall(brandsTool, {});
     return { ok: true, tool: brandsTool.name, result: await callMetricoolTool(client, brandsTool, {}) };
   })
 );
