@@ -1,6 +1,6 @@
 import { GeminiServiceError } from "./gemini.js";
 
-export function registerGeminiRoutes({ app, requireAdmin, gemini }) {
+export function registerGeminiRoutes({ app, requireAdmin, gemini, metricoolTools = null }) {
   app.get("/api/gemini/status", requireAdmin, (_, res) => {
     const status = gemini.status();
     return res.json({
@@ -19,7 +19,13 @@ export function registerGeminiRoutes({ app, requireAdmin, gemini }) {
     }
 
     try {
-      const result = await gemini.generate(prompt.trim());
+      const useMetricool = req.body?.useMetricool === true;
+      const result = await gemini.generate(
+        prompt.trim(),
+        useMetricool && metricoolTools
+          ? { metricoolTools: metricoolTools.createRequestTools() }
+          : {}
+      );
       return res.json({ ok: true, ...result });
     } catch (error) {
       const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599
@@ -30,6 +36,15 @@ export function registerGeminiRoutes({ app, requireAdmin, gemini }) {
         status,
         providerCode: error instanceof GeminiServiceError ? error.providerCode : null
       }));
+      if (error?.name === "GeminiToolExecutionError") {
+        return res.status(502).json({
+          ok: false,
+          toolFailed: true,
+          tool: typeof error.toolName === "string" ? error.toolName : null,
+          code: typeof error.code === "string" ? error.code : "tool_failed",
+          error: error.message
+        });
+      }
       return res.status(status).json({
         ok: false,
         error: error instanceof GeminiServiceError
