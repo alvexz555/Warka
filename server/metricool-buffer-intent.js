@@ -9,17 +9,21 @@ import { createReconciliationMethods } from "./metricool-buffer-intent-reconcili
 
 export { BufferFallbackIntentError };
 
-export function createMetricoolBufferIntentService({ store, clock = () => new Date() } = {}) {
+export function createMetricoolBufferIntentService({ store, clock = () => new Date(), verifyProviderOutcome } = {}) {
   if (!store || typeof store.update !== "function" || typeof store.read !== "function") {
     throw new TypeError("Um store durável com read() e update(mutator) transacional é obrigatório.");
   }
+  if (verifyProviderOutcome !== undefined && typeof verifyProviderOutcome !== "function") {
+    throw new TypeError("verifyProviderOutcome deve ser um verificador confiável instalado no servidor.");
+  }
   const context = createIntentContext({ store, clock });
+  const providerContext = { ...context, verifyProviderOutcome };
   return Object.freeze({
     ...createIdentityMethods({ store, now: context.now }),
-    ...createMetricoolMethods(context),
-    ...createFallbackMethods({ store, ...context }),
+    ...createMetricoolMethods(providerContext),
+    ...createFallbackMethods({ store, ...providerContext }),
     ...createRecoveryMethods({ store, ...context }),
-    ...createBufferMethods(context),
-    ...createReconciliationMethods({ store, ...context })
+    ...createBufferMethods(providerContext),
+    ...createReconciliationMethods({ store, ...providerContext })
   });
 }
