@@ -10,7 +10,14 @@ const key = "approval-idempotency-key-0001";
 // about a human. Production must inject a real credential-backed verifier.
 const proofOk = async ({ proof, bindingHash }) => proof === `webauthn:${bindingHash}`;
 const mediaOk = async () => ({ bytes: mediaBytes, filename: "upload.jpg", organizationId: "org-a" });
-const createTestManager = options => createApprovalBinding({ verifyMediaIntegrity: mediaOk, ...options });
+const createTestManager = options => {
+  const { dispatchers = {}, ...settings } = options ?? {};
+  return createApprovalBinding({
+    verifyMediaIntegrity: mediaOk,
+    dispatchers: { buffer: async () => ({ postId: "mock-1" }), ...dispatchers },
+    ...settings
+  });
+};
 
 async function prepared(manager, binding = base()) {
   const issued = await manager.issue({ binding, actorId: "admin-user" });
@@ -20,11 +27,14 @@ async function prepared(manager, binding = base()) {
 
 test("payload alterations to text, channel, schedule, or provider are rejected before dispatch", async () => {
   for (const mutate of [p => p.text += " alterado", p => p.channelId = "other", p => p.scheduledAt = "2027-01-01T13:00:00.000Z", p => p.provider = "metricool"]) {
-    const manager = createTestManager({ verifyHumanProof: proofOk });
+    let calls = 0;
+    const manager = createTestManager({
+      verifyHumanProof: proofOk,
+      dispatchers: { buffer: async () => { calls++; }, metricool: async () => { calls++; } }
+    });
     const issued = await prepared(manager);
     const changed = base(); mutate(changed);
-    let calls = 0;
-    await assert.rejects(manager.consume({ approvalId: issued.approvalId, actorId: "admin-user", binding: changed, idempotencyKey: key, dispatch: async () => { calls++; } }), { code: "payload_changed" });
+    await assert.rejects(manager.consume({ approvalId: issued.approvalId, actorId: "admin-user", binding: changed, idempotencyKey: key }), { code: "payload_changed" });
     assert.equal(calls, 0);
   }
 });
@@ -41,13 +51,14 @@ test("media evidence must be actual bytes; invented callbacks, substitutions, an
 
 test("media replacement after approval is rejected before dispatch", async () => {
   let reads = 0;
+  let calls = 0;
   const manager = createApprovalBinding({
     verifyHumanProof: proofOk,
+    dispatchers: { buffer: async () => { calls++; } },
     verifyMediaIntegrity: async () => ({ bytes: ++reads === 1 ? mediaBytes : Buffer.from([255,216,255,11]), filename: "upload.jpg", organizationId: "org-a" })
   });
   const issued = await prepared(manager);
-  let calls = 0;
-  await assert.rejects(manager.consume({ approvalId: issued.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key, dispatch: async () => { calls++; } }), { code: "media_integrity_mismatch" });
+  await assert.rejects(manager.consume({ approvalId: issued.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key }), { code: "media_integrity_mismatch" });
   assert.equal(calls, 0);
 });
 
@@ -66,10 +77,13 @@ test("proof cannot be substituted or used by another actor; no verifier fails cl
 
 test("expiry, revocation, replay and idempotency never dispatch twice", async () => {
   let now = 1_000;
-  const manager = createTestManager({ clock: () => now, ttlMs: 10, verifyHumanProof: proofOk });
+  let calls = 0;
+  const manager = createTestManager({
+    clock: () => now, ttlMs: 10, verifyHumanProof: proofOk,
+    dispatchers: { buffer: async () => { calls++; return { postId: "mock-1" }; } }
+  });
   const expired = await manager.issue({ binding: base(), actorId: "admin-user" });
   now += 11;
-  let calls = 0;
   await assert.rejects(manager.authorize({ approvalId: expired.approvalId, actorId: "admin-user", proof: `webauthn:${expired.bindingHash}` }), { code: "challenge_expired" });
   assert.equal(calls, 0);
 
@@ -79,10 +93,10 @@ test("expiry, revocation, replay and idempotency never dispatch twice", async ()
   await assert.rejects(manager.authorize({ approvalId: revoked.approvalId, actorId: "admin-user", proof: `webauthn:${revoked.bindingHash}` }), { code: "challenge_unavailable" });
 
   const approved = await prepared(manager);
-  const result = await manager.consume({ approvalId: approved.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key, dispatch: async () => { calls++; return { postId: "mock-1" }; } });
+  const result = await manager.consume({ approvalId: approved.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key });
   assert.deepEqual(result, { postId: "mock-1" });
-  assert.deepEqual(await manager.consume({ approvalId: approved.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key, dispatch: async () => { calls++; } }), result);
-  await assert.rejects(manager.consume({ approvalId: approved.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key + "-different", dispatch: async () => { calls++; } }), { code: "replay_conflict" });
+  assert.deepEqual(await manager.consume({ approvalId: approved.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key }), result);
+  await assert.rejects(manager.consume({ approvalId: approved.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key + "-different" }), { code: "replay_conflict" });
   assert.equal(calls, 1);
 });
 
@@ -104,22 +118,28 @@ test("approval records are capped and expired records are reclaimed before refus
 });
 
 test("concurrent consume admits only one dispatch and marks uncertain outcome terminal", async () => {
-  const manager = createTestManager({ verifyHumanProof: proofOk });
-  const issued = await prepared(manager);
   let release;
   let calls = 0;
-  const dispatch = () => { calls++; return new Promise(resolve => { release = resolve; }); };
-  const first = manager.consume({ approvalId: issued.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key, dispatch });
+  const dispatch = () => {
+    calls++;
+    if (calls === 1) return new Promise(resolve => { release = resolve; });
+    throw new Error("unknown provider outcome");
+  };
+  const manager = createTestManager({ verifyHumanProof: proofOk, dispatchers: { buffer: dispatch } });
+  const issued = await prepared(manager);
+  const request = { approvalId: issued.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key };
+  const first = manager.consume(request);
   await new Promise(resolve => setImmediate(resolve));
-  await assert.rejects(manager.consume({ approvalId: issued.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key, dispatch }), { code: "approval_in_flight" });
+  await assert.rejects(manager.consume(request), { code: "approval_in_flight" });
   assert.equal(calls, 1);
   release({ ok: true });
   assert.deepEqual(await first, { ok: true });
 
   const uncertain = await prepared(manager);
-  await assert.rejects(manager.consume({ approvalId: uncertain.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key + "-2", dispatch: async () => { throw new Error("unknown provider outcome"); } }), /unknown provider outcome/);
-  await assert.rejects(manager.consume({ approvalId: uncertain.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key + "-2", dispatch: async () => { calls++; } }), { code: "approval_not_ready" });
-  assert.equal(calls, 1);
+  const uncertainRequest = { approvalId: uncertain.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key + "-2" };
+  await assert.rejects(manager.consume(uncertainRequest), /unknown provider outcome/);
+  await assert.rejects(manager.consume(uncertainRequest), { code: "approval_not_ready" });
+  assert.equal(calls, 2);
 });
 
 
@@ -129,12 +149,47 @@ test("approval expiring during asynchronous media check never dispatches", async
   let calls = 0;
   const manager = createApprovalBinding({
     clock: () => now, ttlMs: 10, verifyHumanProof: proofOk,
+    dispatchers: { buffer: async () => { calls++; } },
     verifyMediaIntegrity: async () => {
       if (++reads === 2) now = 1010;
       return { bytes: mediaBytes, filename: "upload.jpg", organizationId: "org-a" };
     }
   });
   const issued = await prepared(manager);
-  await assert.rejects(manager.consume({ approvalId: issued.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key, dispatch: async () => { calls++; } }), { code: "challenge_expired" });
+  await assert.rejects(manager.consume({ approvalId: issued.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key }), { code: "challenge_expired" });
   assert.equal(calls, 0);
+});
+
+test("approved Buffer dispatch is server-bound; request callbacks and provider tampering cannot reroute", async () => {
+  let bufferCalls = 0;
+  let metricoolCalls = 0;
+  let injectedCalls = 0;
+  const configured = {
+    buffer: async binding => { bufferCalls++; assert.equal(binding.provider, "buffer"); return { provider: "buffer" }; },
+    metricool: async () => { metricoolCalls++; return { provider: "metricool" }; }
+  };
+  const manager = createTestManager({ verifyHumanProof: proofOk, dispatchers: configured });
+  // Mutating the original server config after construction cannot replace authority.
+  configured.buffer = async () => { metricoolCalls++; return { provider: "metricool" }; };
+  const issued = await prepared(manager);
+
+  await assert.rejects(manager.consume({
+    approvalId: issued.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key,
+    dispatch: async () => { injectedCalls++; }
+  }), { code: "invalid_payload" });
+  const altered = base();
+  altered.provider = "metricool";
+  await assert.rejects(manager.consume({ approvalId: issued.approvalId, actorId: "admin-user", binding: altered, idempotencyKey: key }), { code: "payload_changed" });
+  assert.deepEqual({ bufferCalls, metricoolCalls, injectedCalls }, { bufferCalls: 0, metricoolCalls: 0, injectedCalls: 0 });
+
+  assert.deepEqual(await manager.consume({ approvalId: issued.approvalId, actorId: "admin-user", binding: base(), idempotencyKey: key }), { provider: "buffer" });
+  assert.deepEqual({ bufferCalls, metricoolCalls, injectedCalls }, { bufferCalls: 1, metricoolCalls: 0, injectedCalls: 0 });
+});
+
+test("missing trusted provider dispatcher fails closed", async () => {
+  const manager = createApprovalBinding({ verifyHumanProof: proofOk });
+  const approved = await prepared(manager, { ...base(), media: null });
+  await assert.rejects(manager.consume({
+    approvalId: approved.approvalId, actorId: "admin-user", binding: { ...base(), media: null }, idempotencyKey: key
+  }), { code: "dispatch_unavailable", status: 503 });
 });
