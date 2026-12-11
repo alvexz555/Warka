@@ -27,7 +27,8 @@ export function registerGeminiRoutes({ app, requireAdmin, gemini }) {
         : 502;
       console.error("Gemini request failed:", JSON.stringify({
         name: error?.name === "GeminiServiceError" ? error.name : "Error",
-        status
+        status,
+        providerCode: error instanceof GeminiServiceError ? error.providerCode : null
       }));
       return res.status(status).json({
         ok: false,

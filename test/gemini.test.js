@@ -3,12 +3,13 @@ import assert from "node:assert/strict";
 import { createGeminiService, extractGeminiText } from "../server/gemini.js";
 
 test("extracts output_text from an Interactions API response", () => {
-  assert.equal(extractGeminiText({ output_text: "  Warka online  " }), "Warka online");
+  assert.equal(extractGeminiText({ output_text: " Warka online " }), "Warka online");
 });
 
-test("extracts text from interaction steps when output_text is absent", () => {
+test("extracts official model_output text steps and ignores non-model steps", () => {
   const payload = {
     steps: [
+      { type: "user_input", content: [{ type: "text", text: "input must not be returned" }] },
       { type: "model_output", content: [{ type: "text", text: "Primeira parte." }] },
       { type: "model_output", content: [{ type: "text", text: "Segunda parte." }] }
     ]
@@ -60,22 +61,209 @@ test("refuses generation when the API key is not configured", async () => {
   await assert.rejects(service.generate("teste"), /GEMINI_API_KEY/);
 });
 
-test("surfaces provider HTTP errors without leaking request credentials", async () => {
+test("surfaces only allow-listed provider error codes without leaking body details", async () => {
   const service = createGeminiService({
     apiKey: "secret-key",
     fetchImpl: async () => ({
       ok: false,
-      status: 429,
+      status: 503,
       async json() {
-        return { error: { message: "private provider detail secret-key" } };
+        return { error: { status: "UNAVAILABLE", message: "private prompt text secret-key" } };
+      }
+    })
+  });
+  await assert.rejects(service.generate("private prompt text"), error => {
+    assert.equal(error.status, 503);
+    assert.equal(error.providerCode, "UNAVAILABLE");
+    assert.match(error.message, /indisponível/i);
+    assert.doesNotMatch(error.message, /private prompt text|secret-key/);
+    return true;
+  });
+});
+
+test("retries one explicit 503 UNAVAILABLE response and then returns generated text", async () => {
+  let calls = 0;
+  const delays = [];
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: false,
+          status: 503,
+          async json() { return { error: { status: "UNAVAILABLE" } }; }
+        };
+      }
+      return {
+        ok: true,
+        async json() { return { output_text: "Resposta recuperada" }; }
+      };
+    },
+    sleepImpl: async milliseconds => delays.push(milliseconds)
+  });
+
+  const result = await service.generate("prompt privado");
+  assert.equal(result.text, "Resposta recuperada");
+  assert.equal(calls, 2);
+  assert.deepEqual(delays, [1_000]);
+});
+
+test("retries one official Interactions service_unavailable code", async () => {
+  let calls = 0;
+  const delays = [];
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    fetchImpl: async () => {
+      calls += 1;
+      if (calls === 1) {
+        return {
+          ok: false,
+          status: 503,
+          async json() {
+            return { error: { code: "service_unavailable", message: "private provider detail" } };
+          }
+        };
+      }
+      return {
+        ok: true,
+        async json() { return { output_text: "Resposta recuperada" }; }
+      };
+    },
+    sleepImpl: async milliseconds => delays.push(milliseconds)
+  });
+
+  const result = await service.generate("prompt privado");
+  assert.equal(result.text, "Resposta recuperada");
+  assert.equal(calls, 2);
+  assert.deepEqual(delays, [1_000]);
+});
+
+test("does not retry a 503 with missing or unrecognized provider status", async () => {
+  for (const error of [{}, { code: "temporary_outage" }, { status: "UNRECOGNIZED" }]) {
+    let calls = 0;
+    const service = createGeminiService({
+      apiKey: "secret-key",
+      fetchImpl: async () => {
+        calls += 1;
+        return {
+          ok: false,
+          status: 503,
+          async json() { return { error }; }
+        };
+      },
+      sleepImpl: async () => assert.fail("ambiguous provider status must not be retried")
+    });
+
+    await assert.rejects(service.generate("private prompt"), error => {
+      assert.equal(error.status, 503);
+      return true;
+    });
+    assert.equal(calls, 1);
+  }
+});
+
+test("does not retry UNAVAILABLE provider status unless HTTP status is exactly 503", async () => {
+  let calls = 0;
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    fetchImpl: async () => {
+      calls += 1;
+      return {
+        ok: false,
+        status: 502,
+        async json() { return { error: { status: "UNAVAILABLE" } }; }
+      };
+    },
+    sleepImpl: async () => assert.fail("non-503 HTTP status must not be retried")
+  });
+
+  await assert.rejects(service.generate("private prompt"), error => {
+    assert.equal(error.status, 502);
+    assert.equal(error.providerCode, "UNAVAILABLE");
+    return true;
+  });
+  assert.equal(calls, 1);
+});
+
+test("caps repeated 503 UNAVAILABLE responses at one retry", async () => {
+  let calls = 0;
+  const delays = [];
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    fetchImpl: async () => {
+      calls += 1;
+      return {
+        ok: false,
+        status: 503,
+        async json() { return { error: { status: "UNAVAILABLE", message: "private" } }; }
+      };
+    },
+    sleepImpl: async milliseconds => delays.push(milliseconds)
+  });
+
+  await assert.rejects(service.generate("prompt privado"), error => {
+    assert.equal(error.status, 503);
+    assert.equal(error.providerCode, "UNAVAILABLE");
+    assert.doesNotMatch(error.message, /private/);
+    return true;
+  });
+  assert.equal(calls, 2);
+  assert.deepEqual(delays, [1_000]);
+});
+
+test("does not retry ambiguous network failures", async () => {
+  let calls = 0;
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    fetchImpl: async () => {
+      calls += 1;
+      throw new Error("private prompt secret-key");
+    },
+    sleepImpl: async () => assert.fail("network failures must not be retried")
+  });
+
+  await assert.rejects(service.generate("private prompt"), error => {
+    assert.equal(error.status, 502);
+    assert.doesNotMatch(error.message, /private prompt|secret-key/);
+    return true;
+  });
+  assert.equal(calls, 1);
+});
+
+test("discards unknown provider error codes", async () => {
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    fetchImpl: async () => ({
+      ok: false,
+      status: 503,
+      async json() {
+        return { error: { status: "UNRECOGNIZED_SECRET_CODE", message: "private provider detail" } };
       }
     })
   });
   await assert.rejects(service.generate("teste"), error => {
-    assert.equal(error.status, 429);
-    assert.match(error.message, /limite de solicitações.*atingido/i);
-    assert.doesNotMatch(error.message, /private provider detail/i);
-    assert.equal(error.message.includes("secret-key"), false);
+    assert.equal(error.status, 503);
+    assert.equal(error.providerCode, null);
+    assert.doesNotMatch(error.message, /UNRECOGNIZED_SECRET_CODE|private provider detail/);
+    return true;
+  });
+});
+
+test("preserves HTTP status for a non-JSON provider error without reading its body into diagnostics", async () => {
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    fetchImpl: async () => ({
+      ok: false,
+      status: 503,
+      async json() { throw new Error("private response body secret-key"); }
+    })
+  });
+  await assert.rejects(service.generate("private prompt"), error => {
+    assert.equal(error.status, 503);
+    assert.equal(error.providerCode, null);
+    assert.match(error.message, /indisponível/i);
+    assert.doesNotMatch(error.message, /private response body|secret-key|private prompt/);
     return true;
   });
 });
