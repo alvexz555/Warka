@@ -40,6 +40,7 @@ export function createIdentityMethods({ store, now }) {
         const timestamp = now();
         const intent = {
           version: 1,
+          revision: 0,
           intentId,
           sourceId: sourceId.trim(),
           state: "metricool_pending",
