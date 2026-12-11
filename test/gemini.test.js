@@ -267,3 +267,67 @@ test("preserves HTTP status for a non-JSON provider error without reading its bo
     return true;
   });
 });
+
+
+test("performs only declared Metricool read tools and returns a final answer", async () => {
+  const requests = [];
+  let executed = 0;
+  const metricoolTools = {
+    declarations: [{ type: "function", name: "metricool_get_brands", parameters: { type: "object", properties: {} } }],
+    async execute(name, args) { executed++; assert.equal(name, "metricool_get_brands"); assert.deepEqual(args, {}); return { brands: [{ id: "42", name: "A.rise" }] }; }
+  };
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    fetchImpl: async (_url, options) => {
+      const body = JSON.parse(options.body);
+      requests.push(body);
+      if (requests.length === 1) return { ok: true, async json() { return { id: "i1", steps: [{ type: "function_call", id: "c1", name: "metricool_get_brands", arguments: {} }] }; } };
+      return { ok: true, async json() { return { id: "i2", output_text: "Encontrei a marca A.rise." }; } };
+    }
+  });
+  const result = await service.generate("Liste minhas marcas", { metricoolTools });
+  assert.equal(result.text, "Encontrei a marca A.rise.");
+  assert.equal(executed, 1);
+  assert.deepEqual(requests[0].tools, metricoolTools.declarations);
+  assert.equal(requests[0].store, false);
+  assert.match(requests[0].system_instruction, /não confiável/i);
+  assert.deepEqual(requests[1].input.at(-1), {
+    type: "function_result", name: "metricool_get_brands", call_id: "c1",
+    result: [{ type: "text", text: JSON.stringify({ brands: [{ id: "42", name: "A.rise" }] }) }]
+  });
+  assert.deepEqual(requests[1].tools, requests[0].tools);
+  assert.equal(requests[1].system_instruction, requests[0].system_instruction);
+});
+
+test("fails closed on unknown calls and caps Gemini tool calls before execution", async () => {
+  for (const steps of [
+    [{ type: "function_call", id: "c1", name: "publish_post", arguments: {} }],
+    ["a", "b", "c"].map((id, index) => ({ type: "function_call", id, name: `read_${index}`, arguments: {} }))
+  ]) {
+    let executed = 0;
+    let requests = 0;
+    const metricoolTools = {
+      declarations: [{ type: "function", name: "metricool_get_brands" }],
+      async execute() { executed++; return {}; }
+    };
+    const service = createGeminiService({ apiKey: "key", fetchImpl: async () => {
+      requests++;
+      return { ok: true, async json() { return { steps }; } };
+    } });
+    await assert.rejects(service.generate("consulta", { metricoolTools }), error => error.name === "GeminiToolExecutionError");
+    assert.equal(executed, 0);
+    assert.equal(requests, 1);
+  }
+});
+
+test("does not let failed tool execution become a normal model answer", async () => {
+  let requests = 0;
+  const service = createGeminiService({ apiKey: "key", fetchImpl: async () => {
+    requests++;
+    return { ok: true, async json() { return { steps: [{ type: "function_call", id: "c1", name: "metricool_get_brands", arguments: {} }] }; } };
+  } });
+  await assert.rejects(service.generate("consulta", {
+    metricoolTools: { declarations: [{ name: "metricool_get_brands" }], async execute() { throw new Error("secret echoed upstream"); } }
+  }), error => error.name === "GeminiToolExecutionError" && /consulta Metricool falhou/.test(error.message) && !/secret/.test(error.message));
+  assert.equal(requests, 1);
+});
