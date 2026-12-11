@@ -177,16 +177,9 @@ export function registerBufferRoutes({ app, requireAdmin, buffer, analytics = nu
     setNoStore(res);
     try {
       const body = req.body;
-      if (!body || typeof body !== "object" || Array.isArray(body) ||
-          !Object.hasOwn(body, "confirmed") || body.confirmed !== true) {
-        return res.status(400).json({ error: "confirmation_required" });
-      }
-      const { confirmed: _confirmed, ...postInput } = body;
-      const intentId = req.headers?.["idempotency-key"];
-      if (typeof intentId !== "string" || !/^[A-Za-z0-9._:-]{16,128}$/.test(intentId)) {
-        return res.status(400).json({ error: "idempotency_key_required" });
-      }
-      return res.status(201).json(await buffer.createPost(postInput, intentId));
+      // `confirmed: true` is client-controlled, not human-action evidence. Until a
+      // verifier-backed approval ceremony is configured, block every write fail-closed.
+      return res.status(503).json({ error: "approval_proof_unavailable" });
     } catch (error) {
       const [status, code] = publicError(error);
       return res.status(status).json({ error: code });
