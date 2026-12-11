@@ -9,11 +9,13 @@ export function isMetricoolReadOnlyTool(name) {
 
 export function assertMetricoolToolConfirmation({ name, confirmed, confirmedToolName }) {
   if (isMetricoolReadOnlyTool(name)) return;
-  if (confirmed === true && confirmedToolName === name) return;
-  const error = new Error(`Confirmação explícita necessária para executar a ferramenta Metricool "${name}".`);
+  // Generic MCP writes have no reviewed, provider-specific payload schema or
+  // verifier-backed human approval proof. A shared admin token and matching tool
+  // name are authorization/routing data, not evidence of a human approval.
+  const error = new Error(`Aprovação verificável indisponível para executar a ferramenta Metricool "${name}".`);
   error.name = "MetricoolToolConfirmationRequiredError";
-  error.status = 403;
-  error.code = "METRICOOL_TOOL_CONFIRMATION_REQUIRED";
+  error.status = 503;
+  error.code = "METRICOOL_APPROVAL_PROOF_UNAVAILABLE";
   throw error;
 }
 

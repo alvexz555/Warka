@@ -64,7 +64,7 @@ test('Metricool success is terminal; timeout pauses before consent or fallback',
   }finally{rmSync(f.directory,{recursive:true,force:true});}
 });
 
-test('ambiguous Buffer result pauses, manual no-post reconciliation requires fresh consent',async()=>{
+test('ambiguous Buffer result remains blocked when a free-text no-post claim is supplied',async()=>{
   const f=fileStores();
   try{
     const svc=service(f.a);
@@ -76,15 +76,10 @@ test('ambiguous Buffer result pauses, manual no-post reconciliation requires fre
     await svc.recordBufferOutcome({intentId,attemptId:'attempt-0001',outcome:'network_error'});
     assert.equal((await svc.get(intentId)).state,'reconciliation_required');
     await assert.rejects(svc.claimFallback({intentId,attemptId:'attempt-0002'}),expectCode('fallback_not_authorized'));
-    const reconcile=await svc.getReconciliationChallenge(intentId,'no_publication_verified');
-    await assert.rejects(svc.reconcile({intentId,resolution:'no_publication_verified',typedConfirmation:'confirmed',evidenceRef:'checked-buffer'}),expectCode('invalid_reconciliation'));
-    await svc.reconcile({intentId,resolution:'no_publication_verified',typedConfirmation:reconcile,evidenceRef:'manual-check-2026-12-11'});
-    assert.equal((await svc.get(intentId)).state,'fallback_needs_consent');
-    const freshConsent=await svc.getFallbackConsentChallenge(intentId);
-    await svc.authorizeFallback({intentId,typedConfirmation:freshConsent});
-    await svc.claimFallback({intentId,attemptId:'attempt-0002'});
-    await svc.recordBufferOutcome({intentId,attemptId:'attempt-0002',outcome:'accepted',providerPostId:'buffer-post-77'});
-    assert.equal((await svc.get(intentId)).state,'buffer_accepted');
-    await assert.rejects(svc.claimFallback({intentId,attemptId:'attempt-0003'}),expectCode('fallback_not_authorized'));
+    await assert.rejects(svc.getReconciliationChallenge(intentId,'no_publication_verified'),expectCode('invalid_reconciliation'));
+    await assert.rejects(svc.reconcile({intentId,resolution:'no_publication_verified',typedConfirmation:'CONCILIAR INTENÇÃO',evidenceRef:'manual-check-2026-12-11'}),expectCode('invalid_reconciliation'));
+    assert.equal((await svc.get(intentId)).state,'reconciliation_required');
+    await assert.rejects(svc.getFallbackConsentChallenge(intentId),expectCode('fallback_not_eligible'));
+    await assert.rejects(svc.claimFallback({intentId,attemptId:'attempt-0002'}),expectCode('fallback_not_authorized'));
   }finally{rmSync(f.directory,{recursive:true,force:true});}
 });

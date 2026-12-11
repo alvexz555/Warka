@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { advancingClock, EncryptedBufferFileStore, expectCode, fileStores, intentId, payload, readFileSync, rmSync, secret, service, sourceId } from './metricool-buffer-intent-helpers.js';
 
-test('reconciled fallback never reuses an attempt ID or accepts its delayed callback',async()=>{
+test('ambiguous Buffer attempt cannot be retried from an unverified absence claim',async()=>{
   const f=fileStores();
   try{
     const svc=service(f.a);
@@ -10,26 +10,14 @@ test('reconciled fallback never reuses an attempt ID or accepts its delayed call
     await svc.recordMetricoolOutcome({intentId,outcome:'rejected_before_send',evidenceRef:'metricool-409'});
     await svc.authorizeFallback({intentId,typedConfirmation:await svc.getFallbackConsentChallenge(intentId)});
     await svc.claimFallback({intentId,attemptId:'attempt-0001'});
-    assert.equal((await svc.get(intentId)).fallbackAttempt.sequence,1);
     await svc.recordBufferOutcome({intentId,attemptId:'attempt-0001',outcome:'network_error'});
-    await svc.reconcile({
-      intentId,
-      resolution:'no_publication_verified',
-      typedConfirmation:await svc.getReconciliationChallenge(intentId,'no_publication_verified'),
-      evidenceRef:'manual-review-1'
-    });
-    await svc.authorizeFallback({intentId,typedConfirmation:await svc.getFallbackConsentChallenge(intentId)});
-    await assert.rejects(svc.claimFallback({intentId,attemptId:'attempt-0001'}),expectCode('attempt_reused'));
-    await svc.claimFallback({intentId,attemptId:'attempt-0002'});
-    assert.equal((await svc.get(intentId)).fallbackAttempt.sequence,2);
-    await assert.rejects(
-      svc.recordBufferOutcome({intentId,attemptId:'attempt-0001',outcome:'accepted',providerPostId:'late-old-post'}),
-      expectCode('attempt_mismatch')
-    );
+    await assert.rejects(svc.reconcile({intentId,resolution:'no_publication_verified',typedConfirmation:'typed',evidenceRef:'manual-review-1'}),expectCode('invalid_reconciliation'));
+    await assert.rejects(svc.authorizeFallback({intentId,typedConfirmation:'PUBLICAR NO BUFFER'}),expectCode('fallback_not_eligible'));
+    await assert.rejects(svc.claimFallback({intentId,attemptId:'attempt-0002'}),expectCode('fallback_not_authorized'));
     const persisted=await svc.get(intentId);
-    assert.equal(persisted.state,'buffer_submission_claimed');
-    assert.equal(persisted.fallbackAttempt.attemptId,'attempt-0002');
-    assert.equal(persisted.history.filter(event=>event.type==='buffer_attempt_claimed').length,2);
+    assert.equal(persisted.state,'reconciliation_required');
+    assert.equal(persisted.fallbackAttempt.sequence,1);
+    assert.equal(persisted.history.filter(event=>event.type==='buffer_attempt_claimed').length,1);
   }finally{rmSync(f.directory,{recursive:true,force:true});}
 });
 
@@ -57,8 +45,9 @@ test('explicit crash recovery only pauses Metricool and blocks a delayed callbac
     assert.equal(paused.history.some(event=>event.type==='metricool_ambiguous'),false);
     await assert.rejects(restarted.getFallbackConsentChallenge(intentId),expectCode('fallback_not_eligible'));
     await assert.rejects(restarted.claimFallback({intentId,attemptId:'attempt-0001'}),expectCode('fallback_not_authorized'));
-    const noPostChallenge=await restarted.getReconciliationChallenge(intentId,'no_publication_verified');
-    await assert.rejects(restarted.reconcile({intentId,resolution:'no_publication_verified',typedConfirmation:noPostChallenge}),expectCode('invalid_reconciliation'));
+    await assert.rejects(restarted.getReconciliationChallenge(intentId,'no_publication_verified'),expectCode('invalid_reconciliation'));
+    await assert.rejects(restarted.reconcile({intentId,resolution:'no_publication_verified',typedConfirmation:'typed',evidenceRef:'free-text'}),expectCode('invalid_reconciliation'));
+    assert.equal((await restarted.get(intentId)).state,'reconciliation_required');
     await assert.rejects(svc.recordMetricoolOutcome({intentId,outcome:'published'}),expectCode('invalid_transition'));
     assert.equal((await restarted.get(intentId)).state,'reconciliation_required','late provider callback cannot unlock or overwrite recovery');
     await restarted.reconcile({
@@ -107,17 +96,9 @@ test('advancing clock keeps recovery and reconciliation valid for both providers
       typedConfirmation:await restartedBuffer.getRecoveryChallenge(bufferId)
     });
     assert.equal((await restartedBuffer.get(bufferId)).pause.provider,'buffer');
-    await restartedBuffer.reconcile({
-      intentId:bufferId,
-      resolution:'no_publication_verified',
-      typedConfirmation:await restartedBuffer.getReconciliationChallenge(bufferId,'no_publication_verified'),
-      evidenceRef:'clock-buffer-manual-no-post-review'
-    });
-    await restartedBuffer.authorizeFallback({intentId:bufferId,typedConfirmation:await restartedBuffer.getFallbackConsentChallenge(bufferId)});
-    await restartedBuffer.claimFallback({intentId:bufferId,attemptId:'clock-buffer-attempt-02'});
-    await restartedBuffer.recordBufferOutcome({
-      intentId:bufferId,attemptId:'clock-buffer-attempt-02',outcome:'accepted',providerPostId:'clock-buffer-post-01'
-    });
-    assert.equal((await restartedBuffer.get(bufferId)).state,'buffer_accepted');
+    await assert.rejects(restartedBuffer.getReconciliationChallenge(bufferId,'no_publication_verified'),expectCode('invalid_reconciliation'));
+    await assert.rejects(restartedBuffer.reconcile({intentId:bufferId,resolution:'no_publication_verified',typedConfirmation:'typed',evidenceRef:'clock-buffer-manual-no-post-review'}),expectCode('invalid_reconciliation'));
+    await assert.rejects(restartedBuffer.getFallbackConsentChallenge(bufferId),expectCode('fallback_not_eligible'));
+    assert.equal((await restartedBuffer.get(bufferId)).state,'reconciliation_required');
   }finally{rmSync(f.directory,{recursive:true,force:true});}
 });

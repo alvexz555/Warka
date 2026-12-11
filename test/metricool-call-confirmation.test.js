@@ -32,7 +32,7 @@ test("only exact documented get tools bypass confirmation", () => {
   assert.equal(isMetricoolReadOnlyTool("get_scheduled_posts"), true);
   for (const name of ["get_brands_complete", "Get_brands", "get_branding", "future_tool", "post_schedule_post", "update_schedule_post"]) {
     assert.equal(isMetricoolReadOnlyTool(name), false, name);
-    assert.throws(() => assertMetricoolToolConfirmation({ name }), { code: "METRICOOL_TOOL_CONFIRMATION_REQUIRED" });
+    assert.throws(() => assertMetricoolToolConfirmation({ name }), { code: "METRICOOL_APPROVAL_PROOF_UNAVAILABLE" });
   }
 });
 
@@ -40,18 +40,18 @@ test("backend denies unknown and write tools without a matching explicit confirm
   for (const name of ["unreviewed_action", "post_schedule_post"]) {
     const route = setupRoute([{ name }]);
     const response = await route.request({ name, arguments: {} });
-    assert.equal(response.statusCode, 403);
-    assert.equal(response.payload.code, "METRICOOL_TOOL_CONFIRMATION_REQUIRED");
+    assert.equal(response.statusCode, 503);
+    assert.equal(response.payload.code, "METRICOOL_APPROVAL_PROOF_UNAVAILABLE");
     assert.equal(route.calls.withMetricool, 0);
     assert.equal(route.calls.callTool, 0);
   }
   const mismatched = setupRoute([{ name: "post_schedule_post" }]);
   const mismatchResponse = await mismatched.request({ name: "post_schedule_post", confirmed: true, confirmedToolName: "some_other_tool" });
-  assert.equal(mismatchResponse.statusCode, 403);
+  assert.equal(mismatchResponse.statusCode, 503);
   assert.equal(mismatched.calls.withMetricool, 0);
 });
 
-test("read tools still run without confirmation, and a confirmed write executes only its exact action", async () => {
+test("read tools run; even matching client confirmation cannot authorize a generic write", async () => {
   const readRoute = setupRoute([{ name: "get_brands" }]);
   const readResponse = await readRoute.request({ name: "get_brands", arguments: { brand: 1 } });
   assert.equal(readResponse.statusCode, 200);
@@ -60,12 +60,13 @@ test("read tools still run without confirmation, and a confirmed write executes 
 
   const writeRoute = setupRoute([{ name: "post_schedule_post" }]);
   const writeResponse = await writeRoute.request({ name: "post_schedule_post", arguments: { text: "test" }, confirmed: true, confirmedToolName: "post_schedule_post" });
-  assert.equal(writeResponse.statusCode, 200);
-  assert.equal(writeResponse.payload.tool, "post_schedule_post");
-  assert.equal(writeRoute.calls.callTool, 1);
+  assert.equal(writeResponse.statusCode, 503);
+  assert.equal(writeResponse.payload.code, "METRICOOL_APPROVAL_PROOF_UNAVAILABLE");
+  assert.equal(writeRoute.calls.withMetricool, 0);
+  assert.equal(writeRoute.calls.callTool, 0);
 });
 
-test("frontend cancellation sends no request; confirmation is bound to tool name", async () => {
+test("frontend confirmation sends legacy fields, which the server now blocks", async () => {
   const source = await readFile(new URL("../warka-4.js", import.meta.url), "utf8");
   const start = source.indexOf("const METRICOOL_READ_ONLY_TOOLS=");
   const end = source.indexOf("async function loadMetricoolBrands()", start);
@@ -97,4 +98,8 @@ test("frontend cancellation sends no request; confirmation is bound to tool name
   assert.equal(confirmed.requests, 1);
   assert.equal(confirmed.requestBody.confirmed, true);
   assert.equal(confirmed.requestBody.confirmedToolName, "post_schedule_post");
+  const blocked = setupRoute([{ name: "post_schedule_post" }]);
+  const denied = await blocked.request(confirmed.requestBody);
+  assert.equal(denied.statusCode, 503);
+  assert.equal(blocked.calls.callTool, 0);
 });
