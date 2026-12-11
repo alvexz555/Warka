@@ -1,5 +1,7 @@
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const INTERACTIONS_URL = "https://generativelanguage.googleapis.com/v1beta/interactions";
+const MAX_UNAVAILABLE_RETRIES = 1;
+const RETRY_DELAY_MS = 1_000;
 const PROVIDER_STATUS_ALLOWLIST = new Set([
   "INVALID_ARGUMENT", "UNAUTHENTICATED", "PERMISSION_DENIED", "NOT_FOUND",
   "RESOURCE_EXHAUSTED", "FAILED_PRECONDITION", "ABORTED", "OUT_OF_RANGE",
@@ -43,7 +45,8 @@ export function createGeminiService({
   apiKey = process.env.GEMINI_API_KEY || "",
   model = process.env.GEMINI_MODEL || DEFAULT_MODEL,
   fetchImpl = globalThis.fetch,
-  timeoutMs = 45_000
+  timeoutMs = 45_000,
+  sleepImpl = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds))
 } = {}) {
   function status() {
     return {
@@ -53,7 +56,7 @@ export function createGeminiService({
     };
   }
 
-  async function generate(prompt) {
+  async function generate(prompt, retryCount = 0) {
     if (!apiKey) {
       throw new GeminiServiceError("Gemini não configurado. Adicione GEMINI_API_KEY nas variáveis de ambiente do backend.", 503);
     }
@@ -101,6 +104,19 @@ export function createGeminiService({
     if (!response.ok) {
       // Provider error bodies are untrusted and can echo request data. Never pass them
       // to the browser or logs (which also keeps credentials/prompts out of diagnostics).
+      const providerCode = safeProviderCode(payload);
+      if (
+        response.status === 503
+        && providerCode === "UNAVAILABLE"
+        && retryCount < MAX_UNAVAILABLE_RETRIES
+      ) {
+        // Google recommends exponential backoff for explicit 503/UNAVAILABLE responses.
+        // Retry once only; network failures/timeouts remain non-retriable because the
+        // provider may have completed the POST before the connection failed.
+        await sleepImpl(RETRY_DELAY_MS);
+        return generate(prompt, retryCount + 1);
+      }
+
       const messages = {
         400: "A Gemini API recusou a solicitação. Revise o prompt e o modelo configurado.",
         401: "A autenticação da Gemini API foi recusada. Revise a configuração do backend.",
