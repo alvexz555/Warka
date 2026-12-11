@@ -1,4 +1,5 @@
 import { ORGANIZATIONS_QUERY, oauthError } from './buffer-internals.js';
+import { inspectMediaBytes } from './approval-binding.js';
 
 const IMAGE_LIMIT = 10 * 1024 * 1024;
 const VIDEO_LIMIT = 50 * 1024 * 1024;
@@ -17,11 +18,14 @@ export function validateBufferMedia({ organizationId, filename, kind, bytes }) {
   } else if (kind === 'video') {
     if (bytes.length > VIDEO_LIMIT || !/\.mp4$/.test(lower) || bytes.length < 12 || bytes.toString('ascii', 4, 8) !== 'ftyp') throw invalid();
   } else throw invalid();
-  return { organizationId: organizationId.trim(), filename, kind, bytes };
+  const integrity = inspectMediaBytes({ filename, kind, bytes });
+  return { organizationId: organizationId.trim(), filename, kind, bytes, ...integrity };
 }
 
 export async function uploadBufferMedia(raw, { graphQL, accessToken, fetchImpl = globalThis.fetch }) {
-  const input = validateBufferMedia(raw);
+  const validated = validateBufferMedia(raw);
+  // Pin one byte sequence across async work; the digest below is of the exact body sent.
+  const input = { ...validated, bytes: Buffer.from(validated.bytes) };
   const orgData = await graphQL(ORGANIZATIONS_QUERY);
   const orgs = orgData?.account?.organizations;
   if (!Array.isArray(orgs) || !orgs.some(org => org?.id === input.organizationId)) {
@@ -46,5 +50,5 @@ export async function uploadBufferMedia(raw, { graphQL, accessToken, fetchImpl =
       asset.type !== input.kind || asset.status !== 'ready') {
     throw oauthError('BufferSchemaError', 'O Buffer não confirmou uma mídia pronta.');
   }
-  return { asset: { id: asset.id, kind: input.kind } };
+  return { asset: { id: asset.id, kind: input.kind }, integrity: { sha256: input.sha256, mimeType: input.mimeType, byteLength: input.byteLength } };
 }
