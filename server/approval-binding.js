@@ -153,4 +153,93 @@ export function createApprovalBinding({ clock = () => Date.now(), ttlMs = DEFAUL
     } catch { fail("media_integrity_unavailable", 503); }
     if (!evidence || typeof evidence !== "object" || !Buffer.isBuffer(evidence.bytes)) fail("media_integrity_unavailable", 503);
     try {
-      return createMediaIn
+      return createMediaIntegritySnapshot({ binding, asset: binding.media, filename: evidence.filename, organizationId: evidence.organizationId, bytes: evidence.bytes }).snapshotHash;
+    } catch { fail("media_integrity_mismatch", 409); }
+  }
+
+  async function issue({ binding: input, actorId }) {
+    const binding = normalizeBinding(input);
+    if (binding.media) Object.freeze(binding.media);
+    Object.freeze(binding);
+    if (typeof actorId !== "string" || !actorId.trim() || actorId.length > 256) fail("actor_required", 401);
+    const mediaSnapshotHash = await integrityHash(binding);
+    const now = clock();
+    // Bound process-local memory when authenticated clients request approvals
+    // but never consume them. Expired approvals (including completed ones) no
+    // longer need storage; a full live store fails closed instead of growing.
+    removeExpiredRecords(now);
+    if (records.size >= maxRecords) fail("approval_capacity", 503);
+    const approvalId = randomBytes(32).toString("base64url");
+    const bindingHash = digest(mediaSnapshotHash ? { binding, mediaSnapshotHash } : binding);
+    records.set(approvalId, { approvalId, actorId, binding, bindingHash, createdAt: now, expiresAt: now + ttlMs, state: "pending", idempotencyKey: null, result: undefined });
+    return { approvalId, bindingHash, expiresAt: new Date(now + ttlMs).toISOString() };
+  }
+
+  async function authorize({ approvalId, actorId, proof }) {
+    const record = records.get(approvalId);
+    if (!record || record.state !== "pending") fail("challenge_unavailable", 409);
+    if (record.expiresAt <= clock()) { record.state = "expired"; fail("challenge_expired", 410); }
+    if (record.actorId !== actorId) fail("actor_mismatch", 403);
+    if (typeof verifyHumanProof !== "function") fail("human_proof_unavailable", 503);
+    let valid = false;
+    try { valid = await verifyHumanProof({ proof, actorId, challengeId: approvalId, bindingHash: record.bindingHash, expiresAt: record.expiresAt }); } catch {}
+    if (valid !== true || record.state !== "pending" || record.expiresAt <= clock()) fail("human_proof_invalid", 403);
+    record.state = "approved";
+    return { approvalId, bindingHash: record.bindingHash, expiresAt: new Date(record.expiresAt).toISOString() };
+  }
+
+  function revoke({ approvalId, actorId }) {
+    const record = records.get(approvalId);
+    if (!record || record.actorId !== actorId || !["pending", "approved"].includes(record.state)) return false;
+    record.state = "revoked";
+    return true;
+  }
+
+  async function consume(request) {
+    const allowedKeys = new Set(["approvalId", "actorId", "binding", "idempotencyKey"]);
+    if (!request || typeof request !== "object" || Array.isArray(request) ||
+        ![Object.prototype, null].includes(Object.getPrototypeOf(request))) {
+      fail("invalid_payload", 400);
+    }
+    for (const key of Reflect.ownKeys(request)) {
+      const descriptor = typeof key === "string" && allowedKeys.has(key) ? Object.getOwnPropertyDescriptor(request, key) : null;
+      if (!descriptor || !Object.hasOwn(descriptor, "value")) fail("invalid_payload", 400);
+    }
+    const { approvalId, actorId, binding: input, idempotencyKey } = request;
+    const record = records.get(approvalId);
+    if (!record) fail("challenge_unavailable", 409);
+    if (record.actorId !== actorId) fail("actor_mismatch", 403);
+    if (record.expiresAt <= clock() && record.state !== "completed") { record.state = "expired"; fail("challenge_expired", 410); }
+    const binding = normalizeBinding(input);
+    const mediaSnapshotHash = await integrityHash(binding);
+    const hash = digest(mediaSnapshotHash ? { binding, mediaSnapshotHash } : binding);
+    // The media check may take longer than the remaining lifetime. Never
+    // start a dispatch after the approval expires during that async check.
+    if (record.expiresAt <= clock() && record.state !== "completed") { record.state = "expired"; fail("challenge_expired", 410); }
+    if (!equalDigest(hash, record.bindingHash)) fail("payload_changed", 409);
+    if (typeof idempotencyKey !== "string" || !/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) fail("idempotency_key_required", 400);
+    if (record.state === "completed") {
+      if (record.idempotencyKey !== idempotencyKey) fail("replay_conflict", 409);
+      return record.result;
+    }
+    if (record.state !== "approved") fail(record.state === "in_flight" ? "approval_in_flight" : "approval_not_ready", 409);
+    const trustedDispatch = trustedDispatchers[record.binding.provider];
+    if (typeof trustedDispatch !== "function") fail("dispatch_unavailable", 503);
+    record.state = "in_flight";
+    record.idempotencyKey = idempotencyKey;
+    try {
+      // Always route from the immutable approved record, never from request data.
+      const result = await trustedDispatch(record.binding, idempotencyKey);
+      record.result = result;
+      record.state = "completed";
+      return result;
+    } catch (error) {
+      record.state = "indeterminate";
+      throw error;
+    }
+  }
+
+  return Object.freeze({ issue, authorize, revoke, consume });
+}
+
+export { normalizeBinding as normalizeApprovalBinding };
