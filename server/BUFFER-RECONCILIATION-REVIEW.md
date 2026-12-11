@@ -1,0 +1,6 @@
+# Conciliação fail-closed para revisão
+### Conciliação fail-closed (PR #28)
+
+A aplicação não possui um verificador autenticado do Metricool/Buffer conectado. Por isso, `createMetricoolBufferIntentService` sem `verifyProviderOutcome` rejeita `published`, `rejected_before_send`, `accepted` e toda resolução positiva de conciliação com `provider_verification_unavailable`; IDs e referências enviados por quem chama são apenas texto e nunca provam estado do provedor; o adaptador confiável deve cruzar o ID Buffer alegado com sua leitura autenticada. Timeout/rede continua pausado em `reconciliation_required`, sem autorização de fallback.
+
+`verifyProviderOutcome` é somente um ponto de integração interno para um adaptador confiável instalado pelo servidor, que deve consultar o provedor de forma independente para o conteúdo/tentativa exatos. Não passe evidência do request como verificação nem configure um verificador permissivo. Nenhum adaptador real está incluído ou habilitado neste commit. Desafios e reivindicações de fallback verificam novamente a rejeição Metricool; uma rejeição histórica antiga continua legível/validável, mas não autoriza fallback sem essa nova confirmação. Eventos terminais antigos permanecem legíveis e não são reescritos/migrados.
