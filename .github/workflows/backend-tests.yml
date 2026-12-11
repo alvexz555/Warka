@@ -16,3 +16,5 @@ jobs:
           node-version: 22
       - run: npm install
       - run: npm test -- --test-concurrency=1
+        env:
+          CHROME_BIN: /usr/bin/google-chrome

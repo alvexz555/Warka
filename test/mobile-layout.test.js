@@ -7,10 +7,11 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const chromium = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome']
+const chromium = process.env.CHROME_BIN || ['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser']
   .find(existsSync);
 
-test('Integrações não estouram viewport mobile com textos extensos', { skip: !chromium && 'Chromium não está instalado' }, () => {
+test('Integrações não estouram viewport mobile com textos extensos', { skip: !chromium && !process.env.CI && 'Navegador não está instalado' }, () => {
+  assert.ok(chromium && existsSync(chromium), 'Navegador configurado não está disponível');
   const css = readFileSync(join(root, 'warka.css'), 'utf8');
   assert.ok(css, 'CSS deve existir');
 
