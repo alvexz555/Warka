@@ -151,6 +151,10 @@ O campo `schedulingType` pode ser `automatic` ou `notification`; a compatibilida
 
 A documentação técnica detalhada, incluindo contratos, limites de paginação, regras por canal e cenários de falha, está em [server/BUFFER.md](server/BUFFER.md).
 
+### Estado do fallback Metricool → Buffer (desconectado)
+
+Foi acrescentado um serviço interno de intenção persistente e transacional para preparar a próxima etapa de segurança: conteúdo endereçado por hash imutável, estados para resultado Metricool/Buffer, consentimento tipado vinculado ao conteúdo, claim concorrente idempotente e pausa para conciliação quando o resultado é ambíguo. **Ele não está conectado a rotas, à interface ou a adaptadores de provedores; não faz upload, publicação, agendamento nem chamadas reais.** As referências de rejeição e de conciliação são registros fornecidos pelo chamador, não prova criptográfica; nenhum chamador está autorizado a inferir falha pré-envio sem verificar a resposta de origem. Um claim abandonado por crash permanece bloqueado até conciliação humana. Antes de integrar, exija PostgreSQL durável (`DATABASE_URL`) em produção, chave de criptografia estável e protocolo operacional de conciliação; o armazenamento em arquivo é apenas para desenvolvimento/instalação de disco único persistente. A existência desse código não significa automação de fallback ativa.
+
 ### Validação e limites conhecidos
 
 A suíte local usa `fetch` simulado e não publica nem agenda conteúdo real. Execute `npm test` para rodar os testes automatizados do backend. A integração real ainda precisa ser validada com uma conta Buffer autorizada, client OAuth configurado e scopes concedidos.
