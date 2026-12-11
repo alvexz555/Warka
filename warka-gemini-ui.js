@@ -1,13 +1,14 @@
 const geminiCheckButton = document.getElementById('gemini-status-check');
 const geminiGenerateButton = document.getElementById('gemini-generate');
 const geminiPromptInput = document.getElementById('gemini-prompt');
+const geminiMetricoolOptIn = document.getElementById('gemini-metricool-opt-in');
 const geminiOutput = document.getElementById('gemini-output');
 const geminiBadge = document.getElementById('gemini-integration-badge');
 const geminiNote = document.getElementById('gemini-integration-note');
 const geminiBufferTransferButton = document.getElementById('gemini-buffer-transfer');
 const geminiBufferTransferStatus = document.getElementById('gemini-buffer-transfer-status');
 
-if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutput && geminiBadge && geminiNote && geminiBufferTransferButton && geminiBufferTransferStatus) {
+if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiMetricoolOptIn && geminiOutput && geminiBadge && geminiNote && geminiBufferTransferButton && geminiBufferTransferStatus) {
   let geminiReady = false;
   let geminiBusy = false;
   let geminiGeneratedText = null;
@@ -97,7 +98,7 @@ if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutp
     try {
       const data = await metricoolRequest('/api/gemini/generate', {
         method: 'POST',
-        body: JSON.stringify({ prompt })
+        body: JSON.stringify({ prompt, useMetricool: geminiMetricoolOptIn.checked === true })
       });
       if (typeof data.text !== 'string' || !data.text.trim()) {
         throw new Error('O Gemini não retornou texto utilizável.');
