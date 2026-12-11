@@ -63,7 +63,7 @@ function publicError(error) {
   return mapping[error?.name] || [500, "buffer_internal_error"];
 }
 
-function requireBufferWriteProtection(req, res, next) {
+export function requireBufferWriteProtection(req, res, next) {
   // Admin credentials are sent explicitly as Bearer headers, never ambient cookies.
   // Require JSON to force browser cross-origin writes through the configured CORS preflight.
   const contentType = req.headers?.["content-type"] || "";

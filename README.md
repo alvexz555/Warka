@@ -155,6 +155,10 @@ A documentação técnica detalhada, incluindo contratos, limites de paginação
 
 A suíte local usa `fetch` simulado e não publica nem agenda conteúdo real. Execute `npm test` para rodar os testes automatizados do backend. A integração real ainda precisa ser validada com uma conta Buffer autorizada, client OAuth configurado e scopes concedidos.
 
+## Transferência Metricool → Buffer (fallback)
+
+`POST /api/transfer/metricool-buffer` (admin) lê a fila agendada do Metricool e recria os posts no Buffer quando há bloqueio/limite no Metricool, sem apagar nada da origem e sem duplicar (chave de idempotência determinística por post). O padrão é `dry-run` (só relata o plano); `execute` exige `confirmed: true`. Itens que o fluxo Buffer atual não representa fielmente (mídia sem bytes resolvidos, TikTok/YouTube/Facebook, Instagram sem mídia) voltam `pending_manual` com motivo, nunca publicados degradados. Perfil Instagram no Buffer agenda só por notificação e sem áudio em alta. Fluxo completo, critério de fallback e pendências de validação real em [server/TRANSFER.md](server/TRANSFER.md).
+
 ## Segurança e operação
 
 - Use HTTPS no frontend e no backend.
