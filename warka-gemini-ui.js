@@ -4,10 +4,13 @@ const geminiPromptInput = document.getElementById('gemini-prompt');
 const geminiOutput = document.getElementById('gemini-output');
 const geminiBadge = document.getElementById('gemini-integration-badge');
 const geminiNote = document.getElementById('gemini-integration-note');
+const geminiBufferTransferButton = document.getElementById('gemini-buffer-transfer');
+const geminiBufferTransferStatus = document.getElementById('gemini-buffer-transfer-status');
 
-if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutput && geminiBadge && geminiNote) {
+if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutput && geminiBadge && geminiNote && geminiBufferTransferButton && geminiBufferTransferStatus) {
   let geminiReady = false;
   let geminiBusy = false;
+  let geminiGeneratedText = null;
 
   function setGeminiState(label, message, ready = false) {
     geminiReady = ready;
@@ -15,6 +18,39 @@ if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutp
     geminiBadge.className = 'tag ' + (ready ? 'good' : 'warn');
     geminiNote.textContent = message;
     geminiGenerateButton.disabled = !ready || geminiBusy;
+    geminiBufferTransferButton.disabled = !geminiGeneratedText || geminiBusy;
+  }
+
+  function transferGeminiTextToBuffer() {
+    const text = geminiGeneratedText;
+    const composer = document.getElementById('buffer-compose-text');
+    if (typeof text !== 'string' || !text.trim()) {
+      geminiBufferTransferStatus.textContent = 'Gere um texto antes de transferir.';
+      return;
+    }
+    if (!composer) {
+      geminiBufferTransferStatus.textContent = 'Compositor Buffer indisponível. Abra a seção Conteúdo e tente novamente.';
+      return;
+    }
+    if (composer.value.length > 0) {
+      geminiBufferTransferStatus.textContent = 'O campo do Buffer já contém texto; ele foi preservado. Esvazie-o manualmente se quiser usar este rascunho.';
+      return;
+    }
+    if (composer.disabled) {
+      geminiBufferTransferStatus.textContent = 'O compositor está bloqueado no momento. Conecte o Buffer e tente novamente.';
+      return;
+    }
+    if (text.length > 10000) {
+      geminiBufferTransferStatus.textContent = 'O texto excede o limite de 10.000 caracteres do compositor Buffer.';
+      return;
+    }
+
+    composer.value = text;
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    composer.dispatchEvent(new Event('change', { bubbles: true }));
+    geminiBufferTransferStatus.textContent = 'Rascunho colocado no compositor Buffer. Confira o canal e as opções; nada foi agendado ou enviado. A confirmação explícita do Buffer continua necessária.';
+    if (typeof navigate === 'function') navigate('content');
+    composer.focus();
   }
 
   async function checkGeminiStatus() {
@@ -36,6 +72,9 @@ if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutp
   }
 
   async function generateGeminiText() {
+    geminiGeneratedText = null;
+    geminiBufferTransferButton.disabled = true;
+    geminiBufferTransferStatus.textContent = 'Gere um texto válido para habilitar a transferência.';
     const prompt = geminiPromptInput.value.trim();
     if (!prompt) {
       geminiOutput.textContent = 'Escreva uma solicitação antes de gerar.';
@@ -48,6 +87,9 @@ if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutp
     }
 
     geminiBusy = true;
+    geminiGeneratedText = null;
+    geminiBufferTransferButton.disabled = true;
+    geminiBufferTransferStatus.textContent = 'Aguardando o resultado da geração…';
     geminiGenerateButton.disabled = true;
     geminiCheckButton.disabled = true;
     geminiOutput.textContent = 'Gerando texto…';
@@ -60,19 +102,24 @@ if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutp
       if (typeof data.text !== 'string' || !data.text.trim()) {
         throw new Error('O Gemini não retornou texto utilizável.');
       }
+      geminiGeneratedText = data.text;
       geminiOutput.textContent = data.text;
       const model = typeof data.model === 'string' ? data.model : '';
       setGeminiState('Pronto', 'Texto gerado' + (model ? ' com ' + model : '') + '. Nada foi enviado ao Metricool ou ao Buffer.', true);
     } catch (error) {
+      geminiGeneratedText = null;
       geminiOutput.textContent = error?.message || 'Não foi possível gerar texto com o Gemini.';
+      geminiBufferTransferStatus.textContent = 'Geração não concluída; nenhum texto está pronto para transferir.';
     } finally {
       geminiBusy = false;
       geminiCheckButton.disabled = false;
       geminiGenerateButton.disabled = !geminiReady;
+      geminiBufferTransferButton.disabled = !geminiGeneratedText;
       geminiOutput.setAttribute('aria-busy', 'false');
     }
   }
 
   geminiCheckButton.addEventListener('click', checkGeminiStatus);
   geminiGenerateButton.addEventListener('click', generateGeminiText);
+  geminiBufferTransferButton.addEventListener('click', transferGeminiTextToBuffer);
 }
