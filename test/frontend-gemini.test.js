@@ -16,7 +16,7 @@ function renderLayout() {
 }
 
 function runGeminiUi(metricoolRequest, bufferDraft = "", composerDisabled = false) {
-  const ids = ["gemini-status-check", "gemini-generate", "gemini-prompt", "gemini-output", "gemini-integration-badge", "gemini-integration-note", "gemini-buffer-transfer", "gemini-buffer-transfer-status", "buffer-compose-text", "buffer-compose-confirm"];
+  const ids = ["gemini-status-check", "gemini-generate", "gemini-prompt", "gemini-metricool-opt-in", "gemini-output", "gemini-integration-badge", "gemini-integration-note", "gemini-buffer-transfer", "gemini-buffer-transfer-status", "buffer-compose-text", "buffer-compose-confirm"];
   const elements = Object.fromEntries(ids.map(id => [id, {
     id, value: id === "buffer-compose-text" ? bufferDraft : "", textContent: "", className: "",
     disabled: ["gemini-generate", "gemini-buffer-transfer"].includes(id) || (id === "buffer-compose-text" && composerDisabled), checked: false,
@@ -38,6 +38,9 @@ test("Gemini integration UI is labelled, accessible, and loaded on the page", ()
   assert.match(html, /<label class="field-label" for="gemini-prompt">/);
   assert.match(html, /id="gemini-output" role="status" aria-live="polite"/);
   assert.match(html, /maxlength="12000"/);
+  assert.match(html, /id="gemini-metricool-opt-in"/);
+  assert.match(html, /dados de marcas serão enviados ao Google\/Gemini/);
+  assert.doesNotMatch(html.match(/<input type="checkbox" id="gemini-metricool-opt-in"[^>]*>/)?.[0] || "", /checked/);
   assert.match(html, /id="gemini-buffer-transfer"/);
   assert.match(html, /id="gemini-buffer-transfer-status" role="status" aria-live="polite"/);
   assert.match(html, /não agenda nem envia/);
@@ -68,10 +71,26 @@ test("configured Gemini generates text only through the authenticated Warka requ
   elements["gemini-prompt"].value = "Escreva um rascunho";
   await elements["gemini-generate"].listeners.click();
   assert.deepEqual(calls.map(call => call.path), ["/api/gemini/status", "/api/gemini/generate"]);
-  assert.deepEqual(JSON.parse(calls[1].options.body), { prompt: "Escreva um rascunho" });
+  assert.equal(elements["gemini-metricool-opt-in"].checked, false);
+  assert.deepEqual(JSON.parse(calls[1].options.body), { prompt: "Escreva um rascunho", useMetricool: false });
   assert.equal(elements["gemini-output"].textContent, "Rascunho gerado");
   assert.match(elements["gemini-integration-note"].textContent, /Nada foi enviado ao Metricool ou ao Buffer/);
   assert.equal(elements["gemini-output"]["aria-busy"], "false");
+});
+
+
+test("Gemini UI sends Metricool opt-in only when the per-request checkbox is selected", async () => {
+  const calls = [];
+  const elements = runGeminiUi(async (path, options = {}) => {
+    calls.push({ path, options });
+    if (path.endsWith("/status")) return { configured: true };
+    return { text: "Marcas consultadas", model: "modelo-teste" };
+  });
+  await elements["gemini-status-check"].listeners.click();
+  elements["gemini-prompt"].value = "Consulte minhas marcas";
+  elements["gemini-metricool-opt-in"].checked = true;
+  await elements["gemini-generate"].listeners.click();
+  assert.deepEqual(JSON.parse(calls.at(-1).options.body), { prompt: "Consulte minhas marcas", useMetricool: true });
 });
 
 test("generated text moves into an empty Buffer composer without scheduling or sending", async () => {
