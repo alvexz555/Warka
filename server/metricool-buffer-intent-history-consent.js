@@ -36,20 +36,15 @@ export function replayConsentEvent(event, intent, context) {
   } else if (event.type === "human_reconciliation") {
     if (!eventIs(event, "human_reconciliation", ["resolution", "evidenceRef"]) ||
         !["reconciliation_required", "buffer_rejected_before_send"].includes(context.state) ||
-        !["metricool_published", "buffer_accepted", "no_publication_verified"].includes(event.resolution) ||
+        !["metricool_published", "buffer_accepted"].includes(event.resolution) ||
         !reference(event.evidenceRef)) invalid();
     const provider = context.state === "buffer_rejected_before_send" ? "buffer" : context.pause?.provider;
-    if (event.resolution !== "no_publication_verified" &&
-        !((provider === "metricool" && event.resolution === "metricool_published") ||
+    if (!((provider === "metricool" && event.resolution === "metricool_published") ||
           (provider === "buffer" && event.resolution === "buffer_accepted"))) invalid();
     context.reconciliation = { at: event.at, resolution: event.resolution, evidenceRef: event.evidenceRef, payloadHash: intent.payloadHash };
     if (event.resolution === "metricool_published") context.state = "metricool_published";
     else if (event.resolution === "buffer_accepted") context.state = "buffer_accepted";
-    else {
-      context.state = "fallback_needs_consent";
-      context.fallbackConsent = null;
-      context.pause = null;
-    }
+
   } else {
     return false;
   }
