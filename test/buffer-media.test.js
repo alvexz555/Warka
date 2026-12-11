@@ -9,7 +9,7 @@ const base={organizationId:'org-1',filename:'imagem.jpg',kind:'image',bytes:jpeg
 test('upload verifies bytes and uses Buffer tus without creating a post',async()=>{
  let request;
  const result=await uploadBufferMedia(base,{graphQL:async q=>{assert.equal(q,ORGANIZATIONS_QUERY);return {account:{organizations:[{id:'org-1'}]}}},accessToken:async()=> 'test-token',fetchImpl:async(url,options)=>{request={url,options};return {status:201,json:async()=>({id:'asset-1',type:'image',status:'ready'})}}});
- assert.deepEqual(result,{asset:{id:'asset-1',kind:'image'}});
+ assert.deepEqual(result,{asset:{id:'asset-1',kind:'image'},integrity:{sha256:'aa42530d180d6d5746a54255fa726e9379e203d9946e3dcd64c392285011a452',mimeType:'image/jpeg',byteLength:jpeg.length}});
  assert.equal(request.url,'https://uploads.buffer.com/uploads');assert.equal(request.options.method,'POST');assert.equal(request.options.headers['Tus-Resumable'],'1.0.0');assert.equal(request.options.redirect,'error');assert.deepEqual(request.options.body,jpeg);
 });
 test('upload fails closed for invalid media, unknown organization and unready assets',async()=>{

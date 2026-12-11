@@ -15,6 +15,9 @@ export function fileStores(){
   const filePath=join(directory,'state.enc');
   return {directory,filePath,a:new EncryptedBufferFileStore({filePath,secret}),b:new EncryptedBufferFileStore({filePath,secret})};
 }
-export function service(store,clock){return createMetricoolBufferIntentService({store,...(clock?{clock}:{})});}
+// Test-only verifier: models a trusted adapter for transition tests; it performs
+// no network access and is never installed by server code. Security tests below
+// construct the service without any verifier.
+export function service(store,clock){return createMetricoolBufferIntentService({store,verifyProviderOutcome:async()=>true,...(clock?{clock}:{})});}
 export function advancingClock(){let milliseconds=Date.parse('2026-12-11T15:00:00.000Z');return ()=>new Date(milliseconds++);}
 export function expectCode(code){return error=>error instanceof BufferFallbackIntentError&&error.code===code;}

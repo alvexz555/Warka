@@ -19,7 +19,7 @@ export function createIntentContext({ store, clock }) {
       const intent = state.intents[intentId];
       if (!intent) fail("not_found", "Intenção de fallback inexistente.");
       validateStoredIntent(intent, intentId);
-      result = mutate(intent);
+      result = await mutate(intent);
       intent.updatedAt = now();
       result = result === undefined ? intent : result;
     });
