@@ -23,13 +23,14 @@ const metricoolTool = {
   }
 };
 
-test("extracts scheduled posts from documented MCP text JSON without guessing malformed data", () => {
+test("extracts scheduled posts from MCP text JSON and rejects ambiguous empty payloads", () => {
   assert.deepEqual(extractMetricoolScheduledPosts({ content: [{ type: "text", text: JSON.stringify({ posts: [samplePost] }) }] }), [samplePost]);
   assert.deepEqual(extractMetricoolScheduledPosts({ structuredContent: { posts: [] } }), []);
+  assert.throws(() => extractMetricoolScheduledPosts({ content: [] }), { name: "MetricoolPreviewSchemaError" });
   assert.throws(() => extractMetricoolScheduledPosts({ content: [{ type: "text", text: "not JSON" }] }), { name: "MetricoolPreviewSchemaError" });
 });
 
-test("preview preserves exact text, network, local time and IANA timezone, but never exposes media URLs", () => {
+test("preview preserves exact text, local time and IANA timezone, but never exposes media URLs", () => {
   const result = buildReadOnlyPreview([samplePost], [{
     id: "buffer-channel-7", name: "A.RISE Instagram", displayName: "A.RISE", service: "instagram", type: "business", organizationId: "org-1"
   }]);
@@ -43,6 +44,15 @@ test("preview preserves exact text, network, local time and IANA timezone, but n
   assert.equal(item.media.transfer, "blocked_original_bytes_required");
   assert.ok(item.blockers.some(reason => reason.includes("original file bytes")));
   assert.ok(!JSON.stringify(result).includes("private-token"));
+});
+
+test("invalid calendar times are marked unsafe instead of treated as scheduled", () => {
+  const result = buildReadOnlyPreview([{
+    ...samplePost,
+    publicationDate: { dateTime: "2027-02-30T09:30:00", timezone: "America/Sao_Paulo" }
+  }], []);
+  assert.equal(result.posts[0].scheduleValid, false);
+  assert.ok(result.posts[0].blockers.some(reason => reason.includes("date or IANA timezone")));
 });
 
 test("route uses only Metricool scheduled-post reads and Buffer channel reads", async () => {
