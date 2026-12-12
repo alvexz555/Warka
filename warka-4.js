@@ -118,8 +118,10 @@ async function disconnectMetricool(){
   try{const data=await metricoolRequest('/api/metricool/oauth/disconnect',{method:'POST'});status.textContent='Desconectado';out.textContent=data.message; }
   catch(error){out.textContent=error.message;}
 }
-apiBaseInput.addEventListener('change',()=>localStorage.setItem('warka-api-base',apiBaseInput.value.trim()));
-adminTokenInput.addEventListener('change',()=>sessionStorage.setItem('warka-admin-token',adminTokenInput.value.trim()));
+apiBaseInput.addEventListener('change',()=>{localStorage.setItem('warka-api-base',apiBaseInput.value.trim());if(adminTokenInput.value.trim()||sessionStorage.getItem('warka-admin-token'))testMetricool();});
+// Informar o token depois da página aberta precisa disparar a verificação
+// (antes só salvava na sessão e a Visão geral ficava em "Carregando…" para sempre).
+adminTokenInput.addEventListener('change',()=>{sessionStorage.setItem('warka-admin-token',adminTokenInput.value.trim());if(adminTokenInput.value.trim())testMetricool();else setMetricoolState('unknown','Informe o token administrativo e clique em Testar conexão.');});
 
 const oauthResult=new URLSearchParams(window.location.search).get('metricool');
 if(oauthResult){

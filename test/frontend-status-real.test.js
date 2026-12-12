@@ -106,7 +106,7 @@ test("Gemini sem token: nenhuma chamada e visão geral em Não verificado", () =
 });
 
 test("Gemini com token verifica sozinho e só então a visão geral diz Conectado", async () => {
-  const { document, calls } = runGemini(async () => ({ configured: true, model: "modelo-x" }), "token-teste");
+  const { document, calls } = runGemini(async () => ({ configured: true, verified: true, model: "modelo-x" }), "token-teste");
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(calls, ["/api/gemini/status"]);
   assert.equal(document.elements["overview-gemini-value"].textContent, "Conectado");
@@ -193,4 +193,23 @@ test("status de analytics no servidor não chama o Buffer e reflete a chave", ()
     { configured: true, experimental: true }
   );
   assert.equal(upstream, 0);
+});
+
+test("Gemini configurado mas não validado não vira Conectado na visão geral", async () => {
+  const { document } = runGemini(
+    async () => ({ configured: true, verified: false, model: "modelo-x", error: "A autenticação foi recusada." }),
+    "token-teste"
+  );
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(document.elements["overview-gemini-value"].textContent, "Não validado");
+  assert.match(document.elements["overview-gemini-detail"].textContent, /não foi confirmada/);
+  assert.equal(document.elements["gemini-generate"].disabled, true);
+});
+
+test("informar o token depois da página aberta dispara a verificação do Metricool", () => {
+  const warka4 = read("warka-4.js");
+  assert.match(warka4, /adminTokenInput\.addEventListener\('change'.*testMetricool\(\)/s);
+  const index = read("index.html");
+  assert.ok(index.indexOf("warka-overview-status.js") < index.indexOf("warka-1.js"),
+    "overview precisa carregar antes dos módulos que reportam estado");
 });

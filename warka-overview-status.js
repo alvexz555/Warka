@@ -64,12 +64,28 @@
   // Card "Publicações agendadas": sem token, diz o passo que falta; com
   // token, as marcas carregam sozinhas e a consulta roda automaticamente
   // (ver renderMetricoolBrands), então aqui só sinalizamos o carregamento.
+  let scheduledWatchdog = null;
   function renderScheduledCardHint() {
     const count = document.getElementById('scheduled-overview-count');
     const period = document.getElementById('scheduled-overview-period');
     if (!count || count.textContent.trim() !== '—') return;
     if (hasAdminToken()) {
       if (period) period.textContent = 'Carregando agendamentos da marca…';
+      // Nunca deixar o card em "Carregando…" sem saída: se a consulta não
+      // voltar, a tela diz o que conferir em vez de fingir progresso.
+      if (scheduledWatchdog && typeof clearTimeout === 'function') clearTimeout(scheduledWatchdog);
+      if (typeof setTimeout !== 'function') return;
+      scheduledWatchdog = setTimeout(() => {
+        const currentCount = document.getElementById('scheduled-overview-count');
+        const currentPeriod = document.getElementById('scheduled-overview-period');
+        if (!currentCount || currentCount.textContent.trim() !== '—') return;
+        if (currentPeriod && /Carregando|Consultando/.test(currentPeriod.textContent)) {
+          currentPeriod.textContent = 'A consulta está demorando. Confira o token e a conexão do Metricool em Integrações; se não carregar, recarregue a página.';
+          if (typeof setScheduledListMessage === 'function') {
+            setScheduledListMessage('scheduled-overview-list', 'Agendamentos ainda não carregados. Veja o estado do Metricool em Integrações e tente consultar em Conteúdo.');
+          }
+        }
+      }, 25000);
     } else if (period) {
       period.textContent = 'Informe o token em Integrações para carregar';
       if (typeof setScheduledListMessage === 'function') {

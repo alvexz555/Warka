@@ -144,6 +144,11 @@ test("dry-run reports the plan and never writes to Buffer", async () => {
   const ig = report.items.find(item => item.network === "instagram");
   assert.equal(ig.schedulingType, "notification");
   assert.match(ig.intentId, /^mbt_[0-9a-f]{64}$/);
+  // Detalhes revisáveis: legenda e mídia acompanham cada item da simulação.
+  assert.equal(ig.textPreview, "A BOLA NÃO PERDOA ERRO DE TEMPO.");
+  assert.equal(ig.mediaKind, "video");
+  assert.equal(ig.mediaCount, 1);
+  assert.ok(report.items.every(item => "textPreview" in item && "mediaKind" in item));
 });
 
 test("execute creates once; re-running with the same intent does not duplicate", async () => {
