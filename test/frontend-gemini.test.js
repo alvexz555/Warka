@@ -40,7 +40,8 @@ test("Gemini integration UI is labelled, accessible, and loaded on the page", ()
   assert.match(html, /maxlength="12000"/);
   assert.match(html, /id="gemini-buffer-transfer"/);
   assert.match(html, /id="gemini-buffer-transfer-status" role="status" aria-live="polite"/);
-  assert.match(html, /não agenda nem envia/);
+  assert.match(html, /recebe os dados reais da operação/);
+  assert.match(html, /agendar continua exigindo sua confirmação explícita/);
   assert.match(readFileSync(join(root, "index.html"), "utf8"), /warka-gemini-ui\.js/);
 });
 
