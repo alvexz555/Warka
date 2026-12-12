@@ -56,3 +56,26 @@ test('indeterminate and crash-left in-progress intents remain fail-closed',async
     assert.equal((await f.a.read()).intents[crashed].status,'in_progress');
   }finally{rmSync(f.directory,{recursive:true,force:true});}
 });
+
+test('completed intent recreates only when verification proves the post is gone',async()=>{
+  const f=stores();let mutations=0;
+  const execute=async()=>{mutations++;return {post:{id:`p-${mutations}`,text:payload.text,dueAt:null}};};
+  try{
+    const first=await runIdempotentBufferWrite({store:f.a,intentId:id,payload,execute,verifyCompleted:async()=>true});
+    assert.equal(first.post.id,'p-1');
+    // Still in the queue: prior result, no second mutation.
+    const again=await runIdempotentBufferWrite({store:f.b,intentId:id,payload,execute,verifyCompleted:async()=>true});
+    assert.equal(again.post.id,'p-1');
+    assert.equal(mutations,1);
+    // Deleted from the queue: recreated under the same intent, even if the
+    // payload changed (notification -> automatic after channel reconnect).
+    const recreated=await runIdempotentBufferWrite({store:f.b,intentId:id,
+      payload:{...payload,schedulingType:'notification'},execute,verifyCompleted:async()=>false});
+    assert.equal(recreated.post.id,'p-2');
+    assert.equal(mutations,2);
+    // Verification failure fails closed: no creation.
+    await assert.rejects(runIdempotentBufferWrite({store:f.b,intentId:id,payload,execute,
+      verifyCompleted:async()=>{throw new Error('transient');}}),{name:'BufferQueueVerificationError'});
+    assert.equal(mutations,2);
+  }finally{rmSync(f.directory,{recursive:true,force:true});}
+});

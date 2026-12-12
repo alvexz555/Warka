@@ -9,7 +9,11 @@ import { validateScheduledPostsQuery } from "./metricool-tools.js";
 // - Execute requires an explicit human confirmation at the route layer and
 //   still only creates Buffer posts; it never deletes or edits Metricool data.
 // - Every Buffer write carries a deterministic idempotency key derived from
-//   the source post, so re-running the transfer cannot create a duplicate.
+//   the source post, so re-running the transfer cannot create a duplicate
+//   while the earlier copy still sits in the Buffer queue. The queue is
+//   read before planning: an item whose copy was deleted from Buffer (e.g.
+//   to recreate it in automatic mode after reconnecting a channel) becomes
+//   transferable again instead of being suppressed forever by its intent.
 // - An indeterminate Buffer result stops the batch for reconciliation; it is
 //   never retried automatically.
 // - Anything the current Buffer flow cannot represent faithfully (media
@@ -341,6 +345,35 @@ export function createMetricoolBufferTransfer({
     } catch {
       channelsError = "buffer_channels_unavailable";
     }
+    // Read the current Buffer queue once so both dry-run and execute reflect
+    // reality: copies deleted from Buffer are transferable again, copies
+    // still queued are reported instead of duplicated. A failed or
+    // truncated read fails closed per item (pending_manual), never creates.
+    let queuePosts = null;
+    let queueError = null;
+    if (!channelsError) {
+      try {
+        if (typeof buffer.scheduledPosts !== "function") throw new Error("queue read unavailable");
+        const queue = await buffer.scheduledPosts();
+        if (!Array.isArray(queue?.posts) || queue.truncated) throw new Error("queue read incomplete");
+        queuePosts = queue.posts;
+      } catch {
+        queueError = "buffer_queue_unavailable";
+      }
+    }
+    const queuedCopy = (post, channel) => queuePosts?.find(entry => {
+      if (typeof entry?.text !== "string" || entry.text.trim() !== post.text) return false;
+      const sameChannel = entry.channel?.id
+        ? entry.channel.id === channel.id
+        : String(entry.channel?.service || "").toLowerCase() ===
+            String(channel.service).toLowerCase() &&
+          entry.channel?.name === channel.name;
+      if (!sameChannel) return false;
+      // Future posts were scheduled for an exact instant; past-due posts
+      // went to the queue with a Buffer-assigned slot, so any queued copy
+      // of the same text on the channel counts for those.
+      return post.dueAtMs <= now || Date.parse(entry.dueAt) === post.dueAtMs;
+    }) || null;
 
     let stopped = false;
     for (const post of posts) {
@@ -377,6 +410,16 @@ export function createMetricoolBufferTransfer({
           schedulingType: plan.schedulingType, intentId,
           mediaKind: post.media[0]?.kind || null
         };
+        if (queueError) {
+          items.push({ ...planned, status: "pending_manual", reason: queueError });
+          continue;
+        }
+        const existing = queuedCopy(post, channel);
+        if (existing) {
+          items.push({ ...planned, status: "skipped", reason: "already_in_buffer_queue",
+            bufferPostId: existing.id });
+          continue;
+        }
         if (mode === "dry-run") {
           items.push({ ...planned, status: plan.needsMedia && typeof mediaResolver !== "function"
             ? "pending_manual" : "would_transfer",
@@ -419,6 +462,8 @@ export function createMetricoolBufferTransfer({
             // never publish without the media and never call it a generic
             // failure; the fixed code is the pending_manual reason.
             items.push({ ...planned, status: "pending_manual", reason: error.code });
+          } else if (error?.name === "BufferQueueVerificationError") {
+            items.push({ ...planned, status: "pending_manual", reason: "buffer_queue_unavailable" });
           } else if (error?.name === "BufferWriteIndeterminateError") {
             stopped = true;
             items.push({ ...planned, status: "indeterminate", reason: "write_result_indeterminate" });

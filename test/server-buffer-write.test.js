@@ -42,6 +42,12 @@ function fakeFetch({ mutationResult, mutationFailure, calls = [] } = {}) {
         : [channel("ch-youtube", "youtube", "page")];
       return jsonResponse({ data: { channels: rows } });
     }
+    if (request.query.includes("WarkaBufferScheduledPosts")) {
+      return jsonResponse({ data: { posts: { edges: [
+        { cursor: "edge-1", node: { id: "post-1", text: "explicit confirmation",
+          dueAt: "2026-12-11T12:00:00Z", channel: { id: "ch-tiktok", name: "twitter channel", service: "twitter" } } }
+      ], pageInfo: { hasNextPage: false, endCursor: null } } } });
+    }
     if (request.query.includes("WarkaBufferCreatePost")) {
       if (mutationFailure) throw mutationFailure;
       return jsonResponse({ data: { createPost: mutationResult || { post: { id: "post-1", text: "Drafted text", dueAt: "2026-12-11T12:00:00Z" } } } });

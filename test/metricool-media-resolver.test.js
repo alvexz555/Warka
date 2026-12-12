@@ -322,6 +322,7 @@ function fakeBuffer({ uploadImpl } = {}) {
         service: "instagram", type: "profile", hasActiveMemberDevice: true,
         organizationId: "org-1" }] };
     },
+    async scheduledPosts() { return { posts: [], truncated: false }; },
     async uploadMedia(input) {
       calls.upload.push(input);
       if (uploadImpl) return uploadImpl(input);

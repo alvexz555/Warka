@@ -34,7 +34,7 @@ const SCHEDULED_POSTS_QUERY = `query WarkaBufferScheduledPosts($organizationId: 
     first: $first
     after: $after
   ) {
-    edges { cursor node { id text dueAt channel { name service } } }
+    edges { cursor node { id text dueAt channel { id name service } } }
     pageInfo { hasNextPage endCursor }
   }
 }`;

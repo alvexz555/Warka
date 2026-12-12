@@ -54,13 +54,13 @@ function paginatedPosts() {
       if (postPage++ === 0) {
         return jsonResponse({ data: { posts: {
           edges: [
-            { cursor: "edge-1", node: { id: "p-later", text: "Second", dueAt: "2026-12-12T12:00:00Z", channel: { name: "Instagram", service: "instagram" } } },
-            { cursor: "edge-2", node: { id: "draft-ish", text: "No due date", dueAt: null, channel: { name: "Instagram", service: "instagram" } } }
+            { cursor: "edge-1", node: { id: "p-later", text: "Second", dueAt: "2026-12-12T12:00:00Z", channel: { id: null, name: "Instagram", service: "instagram" } } },
+            { cursor: "edge-2", node: { id: "draft-ish", text: "No due date", dueAt: null, channel: { id: null, name: "Instagram", service: "instagram" } } }
           ], pageInfo: { hasNextPage: true, endCursor: "cursor-1" }
         } } });
       }
       return jsonResponse({ data: { posts: {
-        edges: [{ cursor: "edge-3", node: { id: "p-sooner", text: "First", dueAt: "2026-12-11T12:00:00Z", channel: { name: "LinkedIn", service: "linkedin" } } }],
+        edges: [{ cursor: "edge-3", node: { id: "p-sooner", text: "First", dueAt: "2026-12-11T12:00:00Z", channel: { id: null, name: "LinkedIn", service: "linkedin" } } }],
         pageInfo: { hasNextPage: false, endCursor: "cursor-2" }
       } } });
     }
@@ -147,8 +147,8 @@ test("scheduled posts paginate, retain due dates, sort, and never invoke mutatio
   const integration = createBufferIntegration({ env, storeFactory: async () => store, fetchImpl, clock: () => NOW });
   assert.deepEqual(await integration.scheduledPosts(), {
     posts: [
-      { id: "p-sooner", text: "First", dueAt: "2026-12-11T12:00:00Z", channel: { name: "LinkedIn", service: "linkedin" } },
-      { id: "p-later", text: "Second", dueAt: "2026-12-12T12:00:00Z", channel: { name: "Instagram", service: "instagram" } }
+      { id: "p-sooner", text: "First", dueAt: "2026-12-11T12:00:00Z", channel: { id: null, name: "LinkedIn", service: "linkedin" } },
+      { id: "p-later", text: "Second", dueAt: "2026-12-12T12:00:00Z", channel: { id: null, name: "Instagram", service: "instagram" } }
     ],
     truncated: false
   });
