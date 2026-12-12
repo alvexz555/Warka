@@ -142,6 +142,14 @@ export function registerBufferRoutes({ app, requireAdmin, buffer, analytics = nu
     }
   });
 
+  app.get("/api/buffer/analytics/status", requireAdmin, async (_req, res) => {
+    setNoStore(res);
+    if (!analytics || typeof analytics.status !== "function") {
+      return res.json({ configured: false, experimental: true });
+    }
+    return res.json(analytics.status());
+  });
+
   app.get("/api/buffer/analytics", requireAdmin, async (req, res) => {
     setNoStore(res);
     const params = req.query || {};
