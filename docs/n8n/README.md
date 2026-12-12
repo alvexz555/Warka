@@ -1,5 +1,14 @@
 # n8n — Warka: fallback Metricool → Buffer
 
+> **Referência futura — não é o caminho atual (2026-12-11).** O n8n pago
+> foi recusado e o self-hosted gratuito (Render + Neon) estourou a memória
+> da instância free de 512 MB (OOM) e foi parado sem custo. A orquestração
+> periódica atual é o warko chamando a Warka + Gemini, e a transferência é
+> operada pelo painel nas Integrações da Warka (Simular → conferir →
+> Executar), já validada com contas reais. Este workflow fica guardado
+> para o caso de um dia existir um n8n viável; as instruções abaixo valem
+> para esse cenário.
+
 Workflow importável: [`warka-metricool-buffer-fallback.workflow.json`](warka-metricool-buffer-fallback.workflow.json)
 
 Ele orquestra, **com confirmação humana**, a rota da Warka
@@ -98,10 +107,12 @@ aceita ou oferece upgrade ao importar):
 
 ## Limites conhecidos
 
-- **Instagram é notification only** no Buffer: o post entra agendado como
-  notificação e **não publica sozinho** — precisa da ação no app.
-- **Sem áudio em alta**: áudio trending do Instagram continua sendo escolha
-  manual no app; nada aqui anexa áudio.
+- **Instagram perfil é notification only** no Buffer: o post entra
+  agendado como notificação e **não publica sozinho** — precisa da ação
+  no app. Canal conectado via Facebook agenda em modo Automatic no código
+  atual da Warka (reconexão planejada em 2026-12-11).
+- **Áudio em alta**: no canal perfil, nada aqui anexa áudio da biblioteca;
+  a conexão via Facebook é o caminho para música da biblioteca nos Reels.
 - **Mídia `pending_manual`**: itens cuja mídia não pôde ser resolvida não são
   transferidos automaticamente (nunca viram post só de texto); eles aparecem
   no resumo para ação manual.

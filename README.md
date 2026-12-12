@@ -6,13 +6,22 @@ Warka é a central de operações da A.RISE. O projeto reúne integrações de p
 
 | Integração | Responsabilidade | Estado documentado |
 |---|---|---|
-| Metricool | Conexão MCP via OAuth, consulta de marcas, ferramentas e posts agendados | Implementação no backend; depende de credenciais e autorização da conta |
-| Buffer | Conexão OAuth, leitura de canais e posts agendados, criação manual de posts | Implementação no backend; validação real com a conta Buffer ainda necessária |
-| Gemini | Geração de texto por meio da Gemini Developer API | Adaptador stateless no backend; depende de chave e configuração |
-| n8n | Orquestração de automações | Integração futura/separada; não declarar como conectada até configurar e validar |
+| Metricool | Conexão MCP via OAuth, consulta de marcas, ferramentas e posts agendados | Conectado e validado com a conta real em 2026-12-11 |
+| Buffer | Conexão OAuth, leitura de canais e posts agendados, criação de posts | Conectado e validado com a conta real em 2026-12-11; primeira transferência real agendou posts |
+| Gemini | Geração de texto por meio da Gemini Developer API | Configurado e conectado em 2026-12-11 |
+| n8n | Orquestração de automações | **Não é o caminho atual** (ver abaixo); workflow em `docs/n8n/` fica como referência futura |
 | FFmpeg | Processamento de mídia | Ferramenta externa/separada; não declarar como conectada até configurar e validar |
 
-Metricool e Buffer são integrações independentes. Conectar uma não conecta automaticamente a outra. A presença de código ou de uma tela de integração também não significa que as credenciais externas já estejam configuradas.
+Metricool e Buffer são integrações independentes. Conectar uma não conecta automaticamente a outra.
+
+## Estado real em 2026-12-11 (noite)
+
+- Pipeline Metricool → Buffer **no ar** no backend (PRs #32, #34, #35) e painel de transferência nas Integrações publicado (#36/#37): simular (dry-run), conferir o resumo e executar com confirmação, tudo pela tela.
+- Júnior conectou token administrativo, Gemini, Metricool e Buffer.
+- **Primeira transferência real**: dry-run de 53 itens — 27 transferíveis, 12 pendentes manuais (nenhum canal Buffer correspondente), 14 rascunhos ignorados, fallback disparado pelo limite do Metricool. A execução agendou os posts de Instagram no Buffer (ex.: 16, 17 e 18/12 às 18:00).
+- O HTTP 502 ao listar agendamentos logo depois era limite transitório do Buffer; corrigido com retry só em leitura idempotente e mensagem clara de rate limit (#38/#39). Escritas continuam sem retry automático.
+- **n8n fora do caminho atual**: o plano pago foi recusado; o self-hosted gratuito (Render + Neon) estourou a memória da instância free de 512 MB (OOM) e foi parado sem custo. A orquestração periódica é o warko chamando a Warka + Gemini. O workflow em `docs/n8n/` permanece como referência futura, caso um dia exista um n8n viável.
+- **Plano aprovado (próximo passo)**: reconectar o Instagram no Buffer pelo Facebook — a conta `@alvex.rise` já é Creator; confirmar a Página do Facebook vinculada e o controle total dela —, desativar "Enable Notifications by default" no canal, limpar os 27 posts criados em modo notificação e rodar a transferência de novo. Canal Instagram conectado via Facebook nasce em modo **Automatic** no código atual e permite música da biblioteca do Instagram. Os vídeos já estão no formato aceito (MP4 vertical 720×1280, 12–15s).
 
 ## Arquitetura e execução
 
@@ -153,11 +162,11 @@ A documentação técnica detalhada, incluindo contratos, limites de paginação
 
 ### Validação e limites conhecidos
 
-A suíte local usa `fetch` simulado e não publica nem agenda conteúdo real. Execute `npm test` para rodar os testes automatizados do backend. A integração real ainda precisa ser validada com uma conta Buffer autorizada, client OAuth configurado e scopes concedidos.
+A suíte local usa `fetch` simulado e não publica nem agenda conteúdo real. Execute `npm test` para rodar os testes automatizados do backend. A integração real foi validada em 2026-12-11 com a conta autorizada: leitura de canais/agendamentos e a primeira transferência real agendando posts. Leituras GraphQL têm retry com backoff em limite transitório do Buffer (429/5xx/timeout), que vira erro específico `buffer_rate_limited` se persistir; escritas nunca são repetidas automaticamente.
 
 ## Transferência Metricool → Buffer (fallback)
 
-`POST /api/transfer/metricool-buffer` (admin) lê a fila agendada do Metricool e recria os posts no Buffer quando há bloqueio/limite no Metricool, sem apagar nada da origem e sem duplicar (chave de idempotência determinística por post). O padrão é `dry-run` (só relata o plano); `execute` exige `confirmed: true`. A mídia é baixada por resolver seguro com allowlist estrita (`https://static.metricool.com`, redirects revalidados, limites de tamanho/timeout, magic bytes); falha de download e itens que o fluxo Buffer atual não representa fielmente (TikTok/YouTube/Facebook, Instagram sem mídia) voltam `pending_manual` com motivo, nunca publicados degradados ou sem mídia. O workflow n8n importável em [docs/n8n/](docs/n8n/README.md) orquestra a checagem periódica com dry-run e confirmação humana antes do execute. Perfil Instagram no Buffer agenda só por notificação e sem áudio em alta. Fluxo completo, critério de fallback e pendências de validação real em [server/TRANSFER.md](server/TRANSFER.md).
+`POST /api/transfer/metricool-buffer` (admin) lê a fila agendada do Metricool e recria os posts no Buffer quando há bloqueio/limite no Metricool, sem apagar nada da origem e sem duplicar (chave de idempotência determinística por post). O padrão é `dry-run` (só relata o plano); `execute` exige `confirmed: true`. A mídia é baixada por resolver seguro com allowlist estrita (`https://static.metricool.com`, redirects revalidados, limites de tamanho/timeout, magic bytes); falha de download e itens que o fluxo Buffer atual não representa fielmente (TikTok/YouTube/Facebook, Instagram sem mídia) voltam `pending_manual` com motivo, nunca publicados degradados ou sem mídia. O painel nas Integrações (Simular → conferir → Executar) é o caminho operacional atual, com a orquestração periódica feita pelo warko chamando Warka + Gemini; o workflow n8n em [docs/n8n/](docs/n8n/README.md) é só referência futura. Canal Instagram do tipo perfil agenda só por notificação e sem áudio em alta; canal conectado via Facebook agenda em modo Automatic com música da biblioteca (reconexão planejada, ver "Estado real"). Fluxo completo, critério de fallback e o registro da primeira transferência real em [server/TRANSFER.md](server/TRANSFER.md).
 
 ## Segurança e operação
 
@@ -180,8 +189,8 @@ npm install
 npm test
 ```
 
-Os testes de integração substituem chamadas externas por respostas simuladas. Um teste verde confirma os cenários cobertos localmente, mas não comprova autenticação real com Metricool ou Buffer.
+Os testes de integração substituem chamadas externas por respostas simuladas. Um teste verde confirma os cenários cobertos localmente; a autenticação e a transferência reais foram comprovadas manualmente em 2026-12-11 (ver "Estado real").
 
 ## Integrações separadas ou futuras
 
-O workflow n8n em `docs/n8n/` é importável e vem inativo; só é considerado conectado depois de importado, com credencial/variáveis configuradas e fluxo de aprovação validado. FFmpeg permanece serviço/adaptador separado, não conectado.
+O workflow n8n em `docs/n8n/` é importável e vem inativo, mas **não é o caminho atual**: o n8n pago foi recusado e o self-hosted gratuito não coube na instância free de 512 MB (OOM). Ele fica como referência futura e só seria considerado conectado depois de importado num n8n viável, com credencial/variáveis configuradas e fluxo de aprovação validado. FFmpeg permanece serviço/adaptador separado, não conectado.
