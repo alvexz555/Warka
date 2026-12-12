@@ -15,10 +15,13 @@ import { registerOAuthRoutes } from "./oauth-routes.js";
 import { registerScheduledPostsRoute } from "./metricool-scheduled-posts.js";
 import { createGeminiService } from "./gemini.js";
 import { registerGeminiRoutes } from "./gemini-routes.js";
+import { createGeminiStartupSmokeTest } from "./gemini-smoke.js";
 import { createBufferIntegration } from "./buffer.js";
 import { registerBufferRoutes, requireBufferWriteProtection } from "./buffer-routes.js";
 import { registerMetricoolBufferTransferRoute } from "./metricool-buffer-transfer.js";
+import { createMetricoolMediaResolver } from "./metricool-media-resolver.js";
 import { createBufferAnalytics } from "./buffer-analytics.js";
+import { buildOperationalContext } from "./gemini-context.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
@@ -109,7 +112,6 @@ app.get("/api/admin/status", requireAdmin, (_, res) =>
 );
 
 registerOAuthRoutes({ app, requireAdmin, createMetricoolOAuthProvider, createClient, connectMetricool, frontendRedirect, metricoolUrl, metricoolSession, describeOAuthErrorSafe });
-registerGeminiRoutes({ app, requireAdmin, gemini });
 
 async function withMetricool(req, res, operation) {
   let mcpConnected = false;
@@ -200,6 +202,12 @@ registerScheduledPostsRoute({
 registerMetricoolCallRoute({ app, requireAdmin, withMetricool, callTool: callMetricoolTool });
 
 const bufferIntegration = createBufferIntegration();
+registerGeminiRoutes({
+  app,
+  requireAdmin,
+  gemini,
+  contextProvider: () => buildOperationalContext({ buffer: bufferIntegration })
+});
 registerBufferRoutes({
   app,
   requireAdmin,
@@ -207,17 +215,29 @@ registerBufferRoutes({
   analytics: createBufferAnalytics()
 });
 
-// Metricool -> Buffer fallback transfer. Dry-run by default; execute needs
-// explicit human confirmation in the request body. No media resolver is
-// wired yet, so media items report pending_manual instead of publishing
-// without their media (see server/TRANSFER.md).
+// Metricool -> Buffer fallback transfer. Dry-run by default and never
+// downloads media; execute needs explicit human confirmation in the request
+// body. The media resolver only downloads from the static.metricool.com
+// allowlist (see server/metricool-media-resolver.js); a resolver failure
+// reports the item as pending_manual with the resolver's fixed code instead
+// of publishing without its media (see server/TRANSFER.md).
 registerMetricoolBufferTransferRoute({
   app,
   requireAdmin,
   requireWriteProtection: requireBufferWriteProtection,
   withMetricool,
   callTool: callMetricoolTool,
-  buffer: bufferIntegration
+  buffer: bufferIntegration,
+  mediaResolver: createMetricoolMediaResolver()
 });
 
-app.listen(port, "0.0.0.0", () => console.log("Warka backend listening on port " + port));
+const runGeminiStartupSmokeTest = createGeminiStartupSmokeTest({
+  // Temporary, non-secret, time-limited flag; unset it after the smoke test.
+  expiresAt: process.env.WARKA_GEMINI_SMOKE_TEST_EXPIRES_AT,
+  generate: prompt => gemini.generate(prompt)
+});
+
+app.listen(port, "0.0.0.0", () => {
+  console.log("Warka backend listening on port " + port);
+  void runGeminiStartupSmokeTest();
+});

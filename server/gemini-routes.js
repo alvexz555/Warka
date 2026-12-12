@@ -1,6 +1,7 @@
 import { GeminiServiceError } from "./gemini.js";
+import { wrapPromptWithContext } from "./gemini-context.js";
 
-export function registerGeminiRoutes({ app, requireAdmin, gemini }) {
+export function registerGeminiRoutes({ app, requireAdmin, gemini, contextProvider = null }) {
   app.get("/api/gemini/status", requireAdmin, async (_, res) => {
     // Status verificado de verdade: chave presente não basta para dizer
     // "conectado". verify() consulta o modelo na API (com cache curto).
@@ -23,7 +24,21 @@ export function registerGeminiRoutes({ app, requireAdmin, gemini }) {
     }
 
     try {
-      const result = await gemini.generate(prompt.trim());
+      // Contexto real da operação (fila do Buffer etc.) entra no prompt;
+      // se a consulta falhar, gera mesmo assim avisando a limitação.
+      let finalPrompt = prompt.trim();
+      if (typeof contextProvider === "function") {
+        try {
+          const context = await contextProvider();
+          if (typeof context === "string" && context.trim()) {
+            finalPrompt = wrapPromptWithContext(finalPrompt, context);
+          }
+        } catch {
+          finalPrompt = wrapPromptWithContext(finalPrompt,
+            "Não foi possível consultar os dados da operação agora.");
+        }
+      }
+      const result = await gemini.generate(finalPrompt);
       return res.json({ ok: true, ...result });
     } catch (error) {
       const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599
