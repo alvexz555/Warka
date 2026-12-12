@@ -15,7 +15,7 @@
   var style = document.createElement("style");
   style.textContent = [
     ".warka-walker{position:fixed;left:0;bottom:10px;z-index:999;width:84px;height:112px;background:transparent;border:0;padding:0;cursor:pointer;will-change:transform;pointer-events:auto}",
-    ".warka-walker canvas{display:block;width:84px;height:112px;background:transparent}",
+    ".warka-walker canvas{display:block;width:84px;height:112px;background:transparent;filter:drop-shadow(0 3px 6px rgba(20,10,10,.35))}",
     ".warka-flame{position:absolute;left:50%;bottom:-6px;width:96px;height:112px;transform:translateX(-50%);pointer-events:none;opacity:0;z-index:2}",
     ".warka-flame::before{content:'';position:absolute;left:50%;bottom:-10px;width:120px;height:60px;transform:translateX(-50%);background:radial-gradient(ellipse at center,rgba(88,191,255,.55) 0%,rgba(22,139,255,.25) 45%,transparent 70%);filter:blur(6px)}",
     ".warka-flame-tongue{position:absolute;left:50%;bottom:0;transform-origin:50% 100%;filter:blur(1px)}",
@@ -31,7 +31,7 @@
   walker.className = "warka-walker";
   walker.setAttribute("aria-label", "Warka, mascote da A.RISE");
   walker.innerHTML =
-    '<canvas width="180" height="240"></canvas>' +
+    '<canvas width="360" height="480"></canvas>' +
     '<span class="warka-flame"><i class="warka-flame-tongue warka-flame-outer"></i><i class="warka-flame-tongue warka-flame-mid"></i><i class="warka-flame-tongue warka-flame-inner"></i></span>' +
     '<video autoplay muted loop playsinline preload="auto" style="position:absolute;width:1px;height:1px;opacity:0;pointer-events:none" src="' + VIDEO_SRC + '"></video>';
   document.body.appendChild(walker);
@@ -41,17 +41,61 @@
   var video = walker.querySelector("video");
   var ctx = canvas.getContext("2d", { willReadFrequently: true });
 
-  // Chroma key apertado: o fundo do vídeo é preto puro (0); só ele some.
-  // Limiar baixo de propósito pra não comer o colete preto dela.
+  // Transparência por flood fill a partir das bordas (2026-12-11, fix no
+  // fundo branco): chroma key simples comia tudo que é preto — inclusive a
+  // PUPILA do olho dela (preta), que sumia no fundo branco do site e deixava
+  // o olho branco/vazio, além da franja escura serrilhada na silhueta.
+  // Aqui só vira transparente o preto CONECTADO com a borda do quadro (o
+  // fundo de verdade); preto interno (pupila, sombra do colete) fica sólido.
+  // Pixel de borda semitransparente leva un-premultiply (dividir a cor pelo
+  // alfa) pra não deixar franja escura no branco.
+  var lastVideoTime = -1;
+  var visited = null;
+  var stack = null;
   function drawKeyed() {
     if (!video || video.readyState < 2) return;
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    var frame = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    if (video.currentTime === lastVideoTime) return; // mesmo quadro, pula
+    lastVideoTime = video.currentTime;
+    var W = canvas.width, H = canvas.height;
+    ctx.drawImage(video, 0, 0, W, H);
+    var frame = ctx.getImageData(0, 0, W, H);
     var d = frame.data;
-    for (var i = 0; i < d.length; i += 4) {
+    if (!visited || visited.length !== W * H) {
+      visited = new Uint8Array(W * H);
+      stack = new Int32Array(W * H);
+    } else {
+      visited.fill(0);
+    }
+    var sp = 0;
+    function isDark(idx) {
+      var i = idx * 4;
+      return Math.max(d[i], d[i + 1], d[i + 2]) < 28;
+    }
+    function push(idx) {
+      if (!visited[idx] && isDark(idx)) { visited[idx] = 1; stack[sp++] = idx; }
+    }
+    for (var x = 0; x < W; x++) { push(x); push((H - 1) * W + x); }
+    for (var y = 0; y < H; y++) { push(y * W); push(y * W + W - 1); }
+    while (sp > 0) {
+      var idx = stack[--sp];
+      var px = idx % W;
+      if (px > 0) push(idx - 1);
+      if (px < W - 1) push(idx + 1);
+      if (idx >= W) push(idx - W);
+      if (idx < W * (H - 1)) push(idx + W);
+    }
+    for (var p = 0; p < W * H; p++) {
+      if (!visited[p]) continue;
+      var i = p * 4;
       var m = Math.max(d[i], d[i + 1], d[i + 2]);
-      if (m <= 5) d[i + 3] = 0;
-      else if (m < 16) d[i + 3] = Math.round((m - 5) / 11 * 255);
+      if (m <= 5) { d[i + 3] = 0; continue; }
+      var a = (m - 5) / 23;
+      d[i + 3] = Math.round(a * 255);
+      if (a > 0.02) {
+        d[i] = Math.min(255, d[i] / a);
+        d[i + 1] = Math.min(255, d[i + 1] / a);
+        d[i + 2] = Math.min(255, d[i + 2] / a);
+      }
     }
     ctx.putImageData(frame, 0, 0);
   }
