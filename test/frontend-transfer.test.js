@@ -38,8 +38,8 @@ const dryRunResult = {
   fallback: { triggered: true, forced: false, reasons: ["metricool_limit_or_block_error"] },
   summary: { would_transfer: 2, pending_manual: 1, skipped: 1 },
   items: [
-    { sourceId: "1", network: "threads", dueAt: "2026-12-12T21:30:00.000Z", status: "would_transfer" },
-    { sourceId: "2", network: "instagram", dueAt: "2026-12-13T21:30:00.000Z", status: "would_transfer" },
+    { sourceId: "1", network: "threads", dueAt: "2026-12-12T21:30:00.000Z", status: "would_transfer", textPreview: "UM ARCADE. UMA MISSÃO: SOBREVIVER.", mediaKind: "video", mediaCount: 1 },
+    { sourceId: "2", network: "instagram", dueAt: "2026-12-13T21:30:00.000Z", status: "would_transfer", textPreview: "O RICOCHETE PODE VIRAR A PARTIDA.", mediaKind: "image", mediaCount: 1 },
     { sourceId: "3", network: "tiktok", dueAt: "2026-12-13T21:30:00.000Z", status: "pending_manual", reason: "channel_flow_unsupported" },
     { sourceId: "4", network: "instagram", dueAt: "2026-12-10T21:30:00.000Z", status: "skipped", reason: "already_published" }
   ]
@@ -52,9 +52,9 @@ test("transfer panel is labelled, prefilled, honest about Instagram, and loaded"
   assert.match(html, /id="transfer-timezone"[^>]*value="America\/Sao_Paulo"/);
   assert.match(html, /Simular transferência \(dry-run\)/);
   assert.match(html, /id="transfer-execute" disabled/);
-  assert.match(html, /Instagram pelo Buffer é só notificação/);
-  assert.match(html, /sem áudio em alta da biblioteca/);
-  assert.match(html, /Reels de Instagram continuam pelo Business Suite/);
+  assert.match(html, /Instagram conectado ao Buffer pela Página do Facebook publica automaticamente/);
+  assert.match(html, /não anexa áudio em alta da biblioteca/);
+  assert.match(html, /Reels com áudio em alta continuam pelo Business Suite/);
   assert.match(html, /Nada é apagado ou editado no Metricool/);
   assert.match(readFileSync(join(root, "index.html"), "utf8"), /warka-transfer-ui\.js/);
 });
@@ -87,6 +87,8 @@ test("dry-run sends the route contract and renders a readable summary", async ()
   assert.match(elements["transfer-summary"].textContent, /1 pendentes manuais/);
   assert.match(elements["transfer-summary"].textContent, /Fallback disparado/);
   assert.match(elements["transfer-details"].textContent, /tiktok/);
+  assert.match(elements["transfer-details"].textContent, /12\/12 18:30 · vídeo · “UM ARCADE\. UMA MISSÃO: SOBREVIVER\.”/);
+  assert.match(elements["transfer-details"].textContent, /imagem · “O RICOCHETE PODE VIRAR A PARTIDA\.”/);
   // Execute still needs the explicit confirmation checkbox.
   assert.equal(elements["transfer-execute"].disabled, true);
   assert.match(elements["transfer-confirm-label"].textContent, /Confirmo transferir 2 item/);

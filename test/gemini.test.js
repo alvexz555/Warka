@@ -267,3 +267,37 @@ test("preserves HTTP status for a non-JSON provider error without reading its bo
     return true;
   });
 });
+
+test("verify confirma chave e modelo na API sem gerar texto, com cache", async () => {
+  let calls = 0;
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    model: "gemini-3.5-flash-lite",
+    fetchImpl: async (url, options) => {
+      calls++;
+      assert.equal(url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite");
+      assert.equal(options.method, "GET");
+      assert.equal(options.headers["x-goog-api-key"], "secret-key");
+      return { ok: true, async json() { return { name: "models/gemini-3.5-flash-lite" }; } };
+    }
+  });
+  const first = await service.verify();
+  assert.equal(first.configured, true);
+  assert.equal(first.verified, true);
+  const second = await service.verify();
+  assert.equal(second.verified, true);
+  assert.equal(calls, 1);
+});
+
+test("verify não afirma conexão quando a API recusa a chave", async () => {
+  const service = createGeminiService({
+    apiKey: "secret-key",
+    model: "modelo-x",
+    fetchImpl: async () => ({ ok: false, status: 403, async json() { return { error: { message: "secret-key detail" } }; } })
+  });
+  const result = await service.verify();
+  assert.equal(result.configured, true);
+  assert.equal(result.verified, false);
+  assert.match(result.error, /não tem acesso/);
+  assert.doesNotMatch(JSON.stringify(result), /secret-key/);
+});

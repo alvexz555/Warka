@@ -333,7 +333,8 @@ export function createMetricoolBufferTransfer({
       const post = normalizeMetricoolPost(raw, { timezone });
       if (!post) {
         items.push({ sourceId: String(raw?.id ?? raw?.uuid ?? "unknown"), network: null,
-          status: "pending_manual", reason: "source_post_unrecognized" });
+          status: "pending_manual", reason: "source_post_unrecognized",
+          textPreview: null, mediaKind: null, mediaCount: 0 });
       } else posts.push(post);
     }
 
@@ -378,7 +379,9 @@ export function createMetricoolBufferTransfer({
     let stopped = false;
     for (const post of posts) {
       for (const provider of post.providers) {
-        const base = { sourceId: post.sourceId, network: provider.network, dueAt: post.dueAt };
+        const base = { sourceId: post.sourceId, network: provider.network, dueAt: post.dueAt,
+          textPreview: post.text.split("\n")[0].trim().slice(0, 120),
+          mediaKind: post.media[0]?.kind || null, mediaCount: post.media.length };
         if (post.draft) { items.push({ ...base, status: "skipped", reason: "draft" }); continue; }
         if (PUBLISHED_STATUSES.has(provider.status)) {
           items.push({ ...base, status: "skipped", reason: "already_published" }); continue;

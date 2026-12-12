@@ -36,10 +36,13 @@ async function invoke(routes, method, path, req = {}) {
 }
 
 test("Gemini status explicitly reports missing backend configuration without revealing secrets", async () => {
-  const routes = buildRoutes({ gemini: { status: () => ({ provider: "google-gemini", configured: false, model: "gemini-3.8-flash" }) } });
+  const routes = buildRoutes({ gemini: {
+    status: () => ({ provider: "google-gemini", configured: false, model: "gemini-3.8-flash" }),
+    verify: async () => ({ provider: "google-gemini", configured: false, verified: false, model: "gemini-3.8-flash" })
+  } });
   const res = await invoke(routes, "GET", "/api/gemini/status");
   assert.equal(res.statusCode, 200);
-  assert.deepEqual(res.body, { ok: false, provider: "google-gemini", configured: false, model: "gemini-3.8-flash" });
+  assert.deepEqual(res.body, { ok: false, provider: "google-gemini", configured: false, verified: false, model: "gemini-3.8-flash" });
 });
 
 test("Gemini routes require the same admin gate as other private integrations", async () => {
