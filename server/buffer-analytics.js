@@ -152,7 +152,14 @@ export function createBufferAnalytics({
     return { organizationId, channelId, period, metrics, metricsUpdatedAt };
   }
 
-  return { getMetrics };
+  // Sem chamada ao Buffer: só diz se a chave pessoal existe no servidor,
+  // pra interface explicar o passo que falta antes de qualquer consulta.
+  function status() {
+    const apiKey = typeof env.BUFFER_PERSONAL_API_KEY === "string" ? env.BUFFER_PERSONAL_API_KEY.trim() : "";
+    return { configured: Boolean(apiKey), experimental: true };
+  }
+
+  return { getMetrics, status };
 }
 
 export const _bufferAnalyticsConstants = Object.freeze({ GRAPHQL_ENDPOINT, REQUEST_TIMEOUT_MS, MAX_WINDOW_MS });
