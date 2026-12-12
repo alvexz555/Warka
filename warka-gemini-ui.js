@@ -136,6 +136,7 @@ if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutp
       }
       geminiGeneratedText = data.text;
       geminiOutput.textContent = data.text;
+      geminiBufferTransferStatus.textContent = 'Texto pronto. Confira a resposta; se for um rascunho de publicação, você pode mover para o compositor Buffer.';
       const model = typeof data.model === 'string' ? data.model : '';
       setGeminiState('Pronto', 'Texto gerado' + (model ? ' com ' + model : '') + '. Nada foi enviado ao Metricool ou ao Buffer.', true);
     } catch (error) {
