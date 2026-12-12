@@ -245,3 +245,32 @@ test("admin routes are guarded and callback response does not reflect OAuth quer
   assert.doesNotMatch(result.body, /provider-code-must-not-appear|sensitive-description|denied|wrong-state/);
   assert.equal(result.headers["content-security-policy"].includes("default-src 'none'"), true);
 });
+
+test("scheduled posts retry transient Buffer rate limits on reads only", async () => {
+  const store = memoryStore({ version: 1, tokens: { access_token: "TOKEN", refresh_token: "REFRESH", expires_at: NOW + 3_600_000, scope: "account:read posts:read posts:write offline_access" }, pending: null });
+  const sleeps = [];
+  let orgCalls = 0;
+  const fetchImpl = async (url, options = {}) => {
+    const body = JSON.parse(options.body);
+    if (body.query.includes("WarkaBufferOrganizations")) {
+      orgCalls++;
+      if (orgCalls === 1) return new Response(JSON.stringify({ error: "slow down" }), { status: 429, headers: { "Content-Type": "application/json", "Retry-After": "1" } });
+      if (orgCalls === 2) return jsonResponse({ errors: [{ message: "limited", extensions: { code: "RATE_LIMITED" } }] });
+      return jsonResponse({ data: { account: { organizations: [{ id: "org-1", name: "Primary" }] } } });
+    }
+    return jsonResponse({ data: { posts: { edges: [], pageInfo: { hasNextPage: false, endCursor: null } } } });
+  };
+  const integration = createBufferIntegration({ env, storeFactory: async () => store, fetchImpl, clock: () => NOW, sleepImpl: async ms => { sleeps.push(ms); } });
+  assert.deepEqual(await integration.scheduledPosts(), { posts: [], truncated: false });
+  assert.equal(orgCalls, 3);
+  assert.deepEqual(sleeps, [1000, 1500]);
+});
+
+test("scheduled posts surface a specific rate-limit error after read retries", async () => {
+  const store = memoryStore({ version: 1, tokens: { access_token: "TOKEN", refresh_token: "REFRESH", expires_at: NOW + 3_600_000, scope: "account:read posts:read posts:write offline_access" }, pending: null });
+  let calls = 0;
+  const fetchImpl = async () => { calls++; return jsonResponse({ error: "slow down" }, 429); };
+  const integration = createBufferIntegration({ env, storeFactory: async () => store, fetchImpl, clock: () => NOW, sleepImpl: async () => {} });
+  await assert.rejects(integration.scheduledPosts(), { name: "BufferRateLimitError" });
+  assert.equal(calls, 3);
+});

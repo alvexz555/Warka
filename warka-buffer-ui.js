@@ -37,6 +37,11 @@ function setBufferState(state,message){
 }
 function bufferErrorMessage(error,action){
   const status=Number(error?.status);
+  const code=typeof error?.message==='string'?error.message:'';
+  if(code==='buffer_rate_limited'||status===429)return `O Buffer limitou temporariamente as consultas (comum logo após uma transferência grande). Aguarde alguns instantes e clique em “Consultar agendamentos” de novo — os posts agendados não foram afetados.`;
+  if(code==='buffer_unavailable')return `O Buffer não respondeu à consulta agora (instabilidade temporária do serviço). Tente “Consultar agendamentos” novamente em instantes; os posts agendados não foram afetados.`;
+  if(code==='buffer_query_failed'||code==='buffer_response_invalid'||code==='buffer_pagination_invalid')return `O Buffer respondeu, mas a Warka não conseguiu interpretar a lista de agendamentos. Tente novamente; se persistir, avise o warko com este código: ${code}.`;
+  if(code==='authorization_required'||code==='reauthorization_required')return `A autorização do Buffer precisa ser refeita. Clique em “Conectar Buffer” para reconectar e depois consulte os agendamentos.`;
   return status?`Não foi possível ${action} no Buffer (HTTP ${status}). Verifique a configuração do servidor e tente novamente.`:`Não foi possível ${action} no Buffer. Verifique a URL do backend e a autenticação administrativa.`;
 }
 async function refreshBufferStatus(){
