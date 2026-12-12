@@ -9,7 +9,11 @@ import { validateScheduledPostsQuery } from "./metricool-tools.js";
 // - Execute requires an explicit human confirmation at the route layer and
 //   still only creates Buffer posts; it never deletes or edits Metricool data.
 // - Every Buffer write carries a deterministic idempotency key derived from
-//   the source post, so re-running the transfer cannot create a duplicate.
+//   the source post, so re-running the transfer cannot create a duplicate
+//   while the earlier copy still sits in the Buffer queue. The queue is
+//   read before planning: an item whose copy was deleted from Buffer (e.g.
+//   to recreate it in automatic mode after reconnecting a channel) becomes
+//   transferable again instead of being suppressed forever by its intent.
 // - An indeterminate Buffer result stops the batch for reconciliation; it is
 //   never retried automatically.
 // - Anything the current Buffer flow cannot represent faithfully (media
@@ -268,7 +272,8 @@ export function createMetricoolBufferTransfer({
   fetchMetricoolPosts,
   buffer,
   mediaResolver = null,
-  clock = () => Date.now()
+  clock = () => Date.now(),
+  assetCache = new Map()
 } = {}) {
   if (typeof fetchMetricoolPosts !== "function") {
     throw namedError("TransferConfigError", "fetchMetricoolPosts é obrigatório.");
@@ -276,13 +281,18 @@ export function createMetricoolBufferTransfer({
   if (!buffer || typeof buffer.channels !== "function" || typeof buffer.createPost !== "function") {
     throw namedError("TransferConfigError", "Integração Buffer inválida.");
   }
-  // Cache uploaded assets per source media so a re-run in this process reuses
-  // the same asset id and the Buffer idempotency fingerprint stays stable.
-  const assetCache = new Map();
+  if (!(assetCache instanceof Map)) {
+    throw namedError("TransferConfigError", "assetCache deve ser um Map.");
+  }
+  // Cache uploaded assets per source media so a re-run reuses the same asset
+  // id (no new download/upload) and the Buffer idempotency fingerprint stays
+  // stable. The route shares one cache across requests; the organization is
+  // part of the key because an asset belongs to the organization it was
+  // uploaded to. Bounded FIFO so a long-lived process cannot grow it forever.
 
   async function resolveAsset(post, channel) {
     const media = post.media[0];
-    const cacheKey = `${post.sourceId}\u0000${media.url}`;
+    const cacheKey = `${channel.organizationId}\u0000${post.sourceId}\u0000${media.url}`;
     if (assetCache.has(cacheKey)) return assetCache.get(cacheKey);
     if (typeof mediaResolver !== "function") return null;
     const resolved = await mediaResolver({ post, media, channel });
@@ -299,7 +309,10 @@ export function createMetricoolBufferTransfer({
       });
       asset = uploaded.asset;
     }
-    if (asset) assetCache.set(cacheKey, asset);
+    if (asset) {
+      if (assetCache.size >= 1000) assetCache.delete(assetCache.keys().next().value);
+      assetCache.set(cacheKey, asset);
+    }
     return asset;
   }
 
@@ -320,7 +333,8 @@ export function createMetricoolBufferTransfer({
       const post = normalizeMetricoolPost(raw, { timezone });
       if (!post) {
         items.push({ sourceId: String(raw?.id ?? raw?.uuid ?? "unknown"), network: null,
-          status: "pending_manual", reason: "source_post_unrecognized" });
+          status: "pending_manual", reason: "source_post_unrecognized",
+          textPreview: null, mediaKind: null, mediaCount: 0 });
       } else posts.push(post);
     }
 
@@ -332,11 +346,42 @@ export function createMetricoolBufferTransfer({
     } catch {
       channelsError = "buffer_channels_unavailable";
     }
+    // Read the current Buffer queue once so both dry-run and execute reflect
+    // reality: copies deleted from Buffer are transferable again, copies
+    // still queued are reported instead of duplicated. A failed or
+    // truncated read fails closed per item (pending_manual), never creates.
+    let queuePosts = null;
+    let queueError = null;
+    if (!channelsError) {
+      try {
+        if (typeof buffer.scheduledPosts !== "function") throw new Error("queue read unavailable");
+        const queue = await buffer.scheduledPosts();
+        if (!Array.isArray(queue?.posts) || queue.truncated) throw new Error("queue read incomplete");
+        queuePosts = queue.posts;
+      } catch {
+        queueError = "buffer_queue_unavailable";
+      }
+    }
+    const queuedCopy = (post, channel) => queuePosts?.find(entry => {
+      if (typeof entry?.text !== "string" || entry.text.trim() !== post.text) return false;
+      const sameChannel = entry.channel?.id
+        ? entry.channel.id === channel.id
+        : String(entry.channel?.service || "").toLowerCase() ===
+            String(channel.service).toLowerCase() &&
+          entry.channel?.name === channel.name;
+      if (!sameChannel) return false;
+      // Future posts were scheduled for an exact instant; past-due posts
+      // went to the queue with a Buffer-assigned slot, so any queued copy
+      // of the same text on the channel counts for those.
+      return post.dueAtMs <= now || Date.parse(entry.dueAt) === post.dueAtMs;
+    }) || null;
 
     let stopped = false;
     for (const post of posts) {
       for (const provider of post.providers) {
-        const base = { sourceId: post.sourceId, network: provider.network, dueAt: post.dueAt };
+        const base = { sourceId: post.sourceId, network: provider.network, dueAt: post.dueAt,
+          textPreview: post.text.split("\n")[0].trim().slice(0, 120),
+          mediaKind: post.media[0]?.kind || null, mediaCount: post.media.length };
         if (post.draft) { items.push({ ...base, status: "skipped", reason: "draft" }); continue; }
         if (PUBLISHED_STATUSES.has(provider.status)) {
           items.push({ ...base, status: "skipped", reason: "already_published" }); continue;
@@ -368,6 +413,16 @@ export function createMetricoolBufferTransfer({
           schedulingType: plan.schedulingType, intentId,
           mediaKind: post.media[0]?.kind || null
         };
+        if (queueError) {
+          items.push({ ...planned, status: "pending_manual", reason: queueError });
+          continue;
+        }
+        const existing = queuedCopy(post, channel);
+        if (existing) {
+          items.push({ ...planned, status: "skipped", reason: "already_in_buffer_queue",
+            bufferPostId: existing.id });
+          continue;
+        }
         if (mode === "dry-run") {
           items.push({ ...planned, status: plan.needsMedia && typeof mediaResolver !== "function"
             ? "pending_manual" : "would_transfer",
@@ -405,7 +460,14 @@ export function createMetricoolBufferTransfer({
           const result = await buffer.createPost(input, intentId);
           items.push({ ...planned, status: "transferred", bufferPostId: result.post.id });
         } catch (error) {
-          if (error?.name === "BufferWriteIndeterminateError") {
+          if (typeof error?.code === "string" && /^media_[a-z0-9_]+$/.test(error.code)) {
+            // Media resolution failed closed (allowlist, size, type, ...):
+            // never publish without the media and never call it a generic
+            // failure; the fixed code is the pending_manual reason.
+            items.push({ ...planned, status: "pending_manual", reason: error.code });
+          } else if (error?.name === "BufferQueueVerificationError") {
+            items.push({ ...planned, status: "pending_manual", reason: "buffer_queue_unavailable" });
+          } else if (error?.name === "BufferWriteIndeterminateError") {
             stopped = true;
             items.push({ ...planned, status: "indeterminate", reason: "write_result_indeterminate" });
           } else {
@@ -475,6 +537,12 @@ export function registerMetricoolBufferTransferRoute({
   app, requireAdmin, requireWriteProtection, withMetricool, callTool, buffer,
   mediaResolver = null, clock
 }) {
+  // One asset cache for the life of the route, shared across requests, so
+  // re-running execute reuses the uploaded asset instead of downloading and
+  // uploading the same media again (and keeps the idempotency fingerprint
+  // stable). The transfer itself is still built per request because the
+  // Metricool client is session-bound.
+  const assetCache = new Map();
   app.post("/api/transfer/metricool-buffer", requireAdmin, requireWriteProtection, (req, res) => {
     res.set("Cache-Control", "no-store, no-cache, must-revalidate");
     res.set("Pragma", "no-cache");
@@ -486,6 +554,7 @@ export function registerMetricoolBufferTransferRoute({
         buffer,
         mediaResolver,
         clock,
+        assetCache,
         fetchMetricoolPosts: args => fetchScheduledPosts(client, { ...args, extendedRange: value.extendedRange }, callTool)
       });
       return transfer.run(value);

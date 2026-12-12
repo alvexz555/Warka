@@ -27,8 +27,12 @@ function adminHeaders(){
 async function metricoolRequest(path,options={}){
   let response;
   try{
-    response=await fetch(backendBase()+path,{...options,headers:{...adminHeaders(),...(options.headers||{})}});
+    // Timeout explícito: sem ele, uma consulta travada deixava a tela em
+    // "Carregando…" para sempre. 60s cobre o cold start do Render free.
+    const signal=options.signal||(typeof AbortSignal!=='undefined'&&AbortSignal.timeout?AbortSignal.timeout(60000):undefined);
+    response=await fetch(backendBase()+path,{...options,signal,headers:{...adminHeaders(),...(options.headers||{})}});
   }catch(error){
+    if(error?.name==='TimeoutError'||error?.name==='AbortError')throw new Error('A consulta ao backend demorou demais e foi interrompida. Tente novamente; se persistir, confira o serviço Warka no Render.');
     throw new Error('Não foi possível alcançar o backend. Verifique a URL e a variável WARKA_ALLOWED_ORIGIN no Render (CORS).');
   }
   const data=await response.json().catch(()=>({}));

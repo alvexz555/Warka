@@ -60,7 +60,7 @@ test("configured Gemini generates text only through the authenticated Warka requ
   const calls = [];
   const elements = runGeminiUi(async (path, options = {}) => {
     calls.push({ path, options });
-    if (path.endsWith("/status")) return { configured: true, model: "gemini-3.8-flash" };
+    if (path.endsWith("/status")) return { configured: true, verified: true, model: "gemini-3.8-flash" };
     return { text: "Rascunho gerado", model: "gemini-3.8-flash" };
   });
   await elements["gemini-status-check"].listeners.click();
@@ -78,7 +78,7 @@ test("generated text moves into an empty Buffer composer without scheduling or s
   const calls = [];
   const elements = runGeminiUi(async (path, options = {}) => {
     calls.push({ path, options });
-    if (path.endsWith("/status")) return { configured: true };
+    if (path.endsWith("/status")) return { configured: true, verified: true };
     return { text: "Rascunho Gemini\nsegunda linha", model: "modelo-teste" };
   });
   const composer = elements["buffer-compose-text"];
@@ -100,7 +100,7 @@ test("generated text moves into an empty Buffer composer without scheduling or s
 });
 
 test("invalid follow-up generation cannot leave a stale transfer action enabled", async () => {
-  const elements = runGeminiUi(async path => path.endsWith("/status") ? { configured: true } : { text: "Texto anterior" });
+  const elements = runGeminiUi(async path => path.endsWith("/status") ? { configured: true, verified: true } : { text: "Texto anterior" });
   await elements["gemini-status-check"].listeners.click();
   elements["gemini-prompt"].value = "Gere algo";
   await elements["gemini-generate"].listeners.click();
@@ -113,7 +113,7 @@ test("invalid follow-up generation cannot leave a stale transfer action enabled"
 });
 
 test("existing Buffer draft is never overwritten by Gemini transfer", async () => {
-  const elements = runGeminiUi(async path => path.endsWith("/status") ? { configured: true } : { text: "Texto novo" }, "Rascunho editado pelo usuário");
+  const elements = runGeminiUi(async path => path.endsWith("/status") ? { configured: true, verified: true } : { text: "Texto novo" }, "Rascunho editado pelo usuário");
   await elements["gemini-status-check"].listeners.click();
   elements["gemini-prompt"].value = "Escreva";
   await elements["gemini-generate"].listeners.click();
@@ -128,7 +128,7 @@ test("transfer refuses over-limit and disabled Buffer composers", async () => {
     { text: "x".repeat(10001), disabled: false, message: /excede o limite de 10.000/ },
     { text: "Texto", disabled: true, message: /compositor está bloqueado/ }
   ]) {
-    const elements = runGeminiUi(async path => path.endsWith("/status") ? { configured: true } : { text }, "", disabled);
+    const elements = runGeminiUi(async path => path.endsWith("/status") ? { configured: true, verified: true } : { text }, "", disabled);
     await elements["gemini-status-check"].listeners.click();
     elements["gemini-prompt"].value = "Escreva";
     await elements["gemini-generate"].listeners.click();
@@ -153,7 +153,7 @@ test("Gemini UI reports status and response failures without losing the user's p
 
 test("Gemini generation 503 does not falsely report missing configuration", async () => {
   const elements = runGeminiUi(async path => {
-    if (path.endsWith("/status")) return { configured: true, model: "gemini-3.8-flash" };
+    if (path.endsWith("/status")) return { configured: true, verified: true, model: "gemini-3.8-flash" };
     const error = new Error("O serviço Gemini está temporariamente indisponível.");
     error.status = 503;
     throw error;
@@ -162,7 +162,7 @@ test("Gemini generation 503 does not falsely report missing configuration", asyn
   elements["gemini-prompt"].value = "Meu rascunho";
   await elements["gemini-generate"].listeners.click();
   assert.equal(elements["gemini-output"].textContent, "O serviço Gemini está temporariamente indisponível.");
-  assert.equal(elements["gemini-integration-badge"].textContent, "Configurado");
+  assert.equal(elements["gemini-integration-badge"].textContent, "Conectado");
   assert.equal(elements["gemini-generate"].disabled, false);
   assert.equal(elements["gemini-prompt"].value, "Meu rascunho");
 });

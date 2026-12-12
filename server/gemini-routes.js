@@ -1,10 +1,14 @@
 import { GeminiServiceError } from "./gemini.js";
 
 export function registerGeminiRoutes({ app, requireAdmin, gemini }) {
-  app.get("/api/gemini/status", requireAdmin, (_, res) => {
-    const status = gemini.status();
+  app.get("/api/gemini/status", requireAdmin, async (_, res) => {
+    // Status verificado de verdade: chave presente não basta para dizer
+    // "conectado". verify() consulta o modelo na API (com cache curto).
+    const status = typeof gemini.verify === "function"
+      ? await gemini.verify()
+      : { ...gemini.status(), verified: false };
     return res.json({
-      ok: status.configured,
+      ok: status.verified === true,
       ...status
     });
   });
@@ -27,7 +31,8 @@ export function registerGeminiRoutes({ app, requireAdmin, gemini }) {
         : 502;
       console.error("Gemini request failed:", JSON.stringify({
         name: error?.name === "GeminiServiceError" ? error.name : "Error",
-        status
+        status,
+        providerCode: error instanceof GeminiServiceError ? error.providerCode : null
       }));
       return res.status(status).json({
         ok: false,
