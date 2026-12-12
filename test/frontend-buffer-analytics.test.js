@@ -54,8 +54,8 @@ test('distingue configuração ausente via código sanitizado sem expor segredos
     const error=new Error('private details');error.code='BUFFER_ANALYTICS_NOT_CONFIGURED';throw error;
   });
   await selectAndQuery(h);
-  assert.match(h.elements['buffer-analytics-results'].children[0].textContent,/não configurado no servidor/i);
-  assert.match(h.elements['buffer-analytics-results'].children[0].textContent,/não a informe aqui/i);
+  assert.match(h.elements['buffer-analytics-results'].children[0].textContent,/BUFFER_PERSONAL_API_KEY/);
+  assert.match(h.elements['buffer-analytics-results'].children[0].textContent,/Não cole a chave aqui/i);
   assert.doesNotMatch(h.elements['buffer-analytics-results'].children[0].textContent,/private details/);
 });
 
@@ -66,8 +66,8 @@ test('accepts the backend period envelope and sanitized not-configured code',asy
   });
   await selectAndQuery(h);
   assert.equal(h.elements['buffer-analytics-results'].children[0].children[0].children[0].textContent,'engagement');
-  assert.equal(h.api.bufferAnalyticsErrorMessage(Object.assign(new Error('not_configured'),{})).includes('não configurado no servidor'),true);
-  assert.equal(h.api.bufferAnalyticsErrorMessage(Object.assign(new Error('private detail'),{code:'BUFFER_ANALYTICS_NOT_CONFIGURED'})).includes('não configurado no servidor'),true);
+  assert.equal(h.api.bufferAnalyticsErrorMessage(Object.assign(new Error('not_configured'),{})).includes('BUFFER_PERSONAL_API_KEY'),true);
+  assert.equal(h.api.bufferAnalyticsErrorMessage(Object.assign(new Error('private detail'),{code:'BUFFER_ANALYTICS_NOT_CONFIGURED'})).includes('BUFFER_PERSONAL_API_KEY'),true);
 });
 
 test('represents an empty metric list as empty, not as fabricated metrics',()=>{

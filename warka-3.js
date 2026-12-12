@@ -34,7 +34,7 @@ async function loadScheduledPosts(){
     setScheduledNote(`Consulta concluída: ${parsed.posts.length} publicação(ões) agendada(s) entre ${start} e ${end} (${timezone}).`,'ready');
   }catch(error){
     if(requestId!==scheduledRequestId)return;
-    resetScheduledCount('Consulta não concluída');
+    resetScheduledCount(error.message||'Não foi possível consultar os agendamentos.');
     setScheduledNote(error.message||'Não foi possível consultar os agendamentos.','error');
   }
 }
@@ -73,7 +73,7 @@ function renderMetricoolBrands(result){
   if(previousBrand&&!previousStillAvailable){
     const timezoneInput=document.getElementById('scheduled-timezone'),startInput=document.getElementById('scheduled-start'),endInput=document.getElementById('scheduled-end');
     if(timezoneInput)timezoneInput.value='';if(startInput)startInput.value='';if(endInput)endInput.value='';
-    updateScheduledPeriod();resetScheduledCount('A marca anterior não está disponível; escolha uma marca para consultar.');
+    if(typeof updateScheduledPeriod==='function')updateScheduledPeriod();if(typeof resetScheduledCount==='function')resetScheduledCount('A marca anterior não está disponível; escolha uma marca para consultar.');
   }
   if(root){
     root.replaceChildren();const heading=document.createElement('b');heading.textContent='Marcas da conta';heading.style.fontSize='12px';root.appendChild(heading);
@@ -90,10 +90,18 @@ function renderMetricoolBrands(result){
     }
   }
   if(usableBrands.length){
-    setScheduledNote(previousBrand&&!previousStillAvailable
-      ?'Marcas atualizadas. A marca selecionada antes não está mais disponível; escolha outra para consultar.'
-      :`${usableBrands.length} marca(s) carregada(s). Escolha uma para preencher o fuso horário e consultar os agendamentos.`,'brandsReady');
-    if(previousStillAvailable&&brandSelect?.value===previousBrand)selectScheduledBrand(previousBrand);
+    // Consulta automática: mantém a marca escolhida ou usa a primeira,
+    // preenche fuso/período e já carrega o número real na Visão geral.
+    const chosenId=previousStillAvailable?previousBrand:String(getBrandBlogId(usableBrands[0]));
+    if(brandSelect)brandSelect.value=chosenId;
+    selectScheduledBrand(chosenId);
+    const timezone=document.getElementById('scheduled-timezone')?.value.trim();
+    if(timezone&&typeof loadScheduledPosts==='function'){
+      setScheduledNote('Marca selecionada automaticamente. Carregando agendamentos do período…','loading');
+      loadScheduledPosts();
+    }else{
+      setScheduledNote('Marca carregada, mas sem fuso horário informado. Selecione um fuso IANA em Conteúdo para consultar.','brandsReady');
+    }
     return {ok:true,count:usableBrands.length};
   }
   if(recognized){setScheduledNote('Consulta concluída: a conta não retornou marcas selecionáveis.','brandsEmpty');return {ok:true,count:0};}

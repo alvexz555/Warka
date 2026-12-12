@@ -19,6 +19,7 @@ function updateBufferControls(){
 }
 function setBufferState(state,message){
   bufferConnectionState=state;
+  if(typeof window!=='undefined'&&window.warkaOverview)window.warkaOverview.note('buffer',state);
   const details={
     loading:['Verificando…','Consultando o estado do Buffer…'],
     'not-configured':['Não configurado','Buffer não configurado no servidor Warka. A integração precisa ser configurada no servidor antes da conexão.'],
@@ -26,7 +27,7 @@ function setBufferState(state,message){
     'reauthorization-required':['Reconexão necessária','A renovação do Buffer ficou incerta e o token de acesso não pode mais ser usado. Reconecte para retomar as consultas.'],
     connected:['Autorização salva','Autorização armazenada. Consulte os agendamentos para confirmar se o acesso ao Buffer funciona.'],
     error:['Erro','Não foi possível verificar o estado do Buffer. Confira a URL e a autenticação administrativa e tente novamente.'],
-    unknown:['Aguardando autenticação','Informe o token administrativo Warka para verificar o Buffer.']
+    unknown:['Não verificado','Informe o token em Integrações para verificar o Buffer.']
   };
   const [label,defaultMessage]=details[state]||details.error;
   for(const [badgeId,noteId] of [['buffer-overview-badge','buffer-overview-note'],['buffer-integration-badge','buffer-integration-note'],['buffer-connectors-status-badge',null]]){
