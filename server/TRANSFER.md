@@ -95,14 +95,40 @@ original silenciosamente:
   texto: `pending_manual` com motivo.
 - Instagram sem mídia: `pending_manual/instagram_requires_media`.
 
+## Primeira transferência real (2026-12-11, noite)
+
+Validado com as contas reais, pelo painel de transferência nas Integrações
+(publicado nos PRs #36/#37; pipeline no ar desde #32/#34/#35):
+
+- Júnior conectou token administrativo, Gemini, Metricool e Buffer.
+- Dry-run real: **53 itens** na janela — **27 transferíveis**, **12
+  pendentes manuais** (nenhum canal Buffer correspondente), **14
+  rascunhos ignorados** e **fallback disparado** pelo limite do Metricool.
+- A execução agendou os posts de Instagram no Buffer (ex.: 16, 17 e 18/12
+  às 18:00), em modo `notification` (canal ainda do tipo perfil).
+- Logo depois, listar os agendamentos retornou HTTP 502: era limite
+  transitório do Buffer após a rajada de chamadas, não defeito de
+  configuração nem dos posts agendados. Corrigido nos PRs #38/#39 com
+  retry com backoff **só em leitura idempotente** e erro específico
+  `buffer_rate_limited` (HTTP 429) se persistir. Escritas continuam de
+  tentativa única.
+
 ## Limites conhecidos
 
 - **Instagram `profile` no Buffer é `notification` only**: o Buffer avisa
   para publicar manualmente no horário, não publica sozinho, e exige
   dispositivo ativo (`notification_requires_active_device` sem ele).
-- **Sem áudio em alta**: o Buffer não anexa áudio da biblioteca do
-  Instagram. Reel que depende de áudio em alta continua precisando do
-  caminho manual/Business Suite.
+  Canal Instagram conectado **via Facebook** (conta Business/Creator
+  vinculada a uma Página com controle total) agenda em modo
+  `automatic` no código atual — é o plano aprovado: reconectar pelo
+  Facebook, desativar "Enable Notifications by default" no canal, limpar
+  os 27 posts em modo notificação e transferir de novo. Os vídeos já
+  estão no formato aceito (MP4 vertical 720×1280, 12–15s), sem recursos
+  incompatíveis com publicação automática.
+- **Áudio em alta**: no canal perfil, o Buffer não anexa áudio da
+  biblioteca do Instagram e o Reel que depende dele continua precisando
+  do caminho manual/Business Suite. A conexão via Facebook é o caminho
+  para música da biblioteca nos Reels agendados pelo Buffer.
 - TikTok, YouTube, Facebook, Pinterest e Google Business exigem assets
   e/ou metadados que o `createPost` atual não envia: voltam
   `pending_manual/channel_flow_unsupported` em vez de tentar e falhar.
@@ -113,21 +139,28 @@ original silenciosamente:
 - Horário local ambíguo/inexistente em transição de DST resolve para o
   instante da conversão iterativa de offset; conferir no dry-run.
 
-## O que falta validar com contas reais
+## Validação com contas reais — estado
 
-1. Conectar Metricool e Buffer reais e rodar **dry-run** no período da fila
-   atual, conferindo normalização, mapeamento de canais e horários.
-2. Validar o `mediaResolver` já implementado contra um post real: confirmar
-   que a mídia real vem de `static.metricool.com` (se vier de outro host ou
-   redirect externo, o item cai em `pending_manual` fail-closed) e o upload
-   real de um Reel.
-3. Executar **um** post de teste confirmado e reconciliar no Buffer,
-   incluindo reexecução para provar a não-duplicação na conta real.
-4. Confirmar comportamento do agendamento `notification` do Instagram no
-   aparelho e os scopes OAuth (`assets:write` incluso).
-5. Importar o workflow n8n de `docs/n8n/` (inativo por padrão), configurar
-   credencial/variáveis e validar nós e o fluxo de aprovação na importação.
-   O disparo periódico nunca executa sem confirmação humana.
+Feito em 2026-12-11: Metricool e Buffer reais conectados, dry-run real
+conferido, execução real agendando posts de Instagram no Buffer e leitura
+da fila agendada (após a correção do limite transitório, #38/#39).
+
+Ainda falta:
+
+1. Reconectar o Instagram no Buffer **pelo Facebook** (conta já é Creator;
+   confirmar Página vinculada e controle total), desativar "Enable
+   Notifications by default", limpar os 27 posts em modo notificação e
+   transferir de novo, confirmando que nascem em modo `automatic` e com
+   música da biblioteca disponível.
+2. Resolver os **12 pendentes manuais** sem canal Buffer correspondente
+   (conectar os canais que faltam ou tratar um a um).
+3. Reexecução na conta real para provar a não-duplicação de ponta a ponta
+   (a idempotência já é coberta por testes simulados).
+4. n8n **não** é o caminho atual: pago recusado e self-hosted gratuito
+   (Render + Neon) parado por OOM nos 512 MB, sem custo. A orquestração
+   periódica é o warko chamando Warka + Gemini, sempre com confirmação
+   humana antes de executar. O workflow de `docs/n8n/` fica como
+   referência futura.
 
 Testes: `node --test test/metricool-buffer-transfer.test.js
 test/metricool-media-resolver.test.js test/n8n-workflow.test.js` (fetch e
