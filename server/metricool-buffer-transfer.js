@@ -268,7 +268,8 @@ export function createMetricoolBufferTransfer({
   fetchMetricoolPosts,
   buffer,
   mediaResolver = null,
-  clock = () => Date.now()
+  clock = () => Date.now(),
+  assetCache = new Map()
 } = {}) {
   if (typeof fetchMetricoolPosts !== "function") {
     throw namedError("TransferConfigError", "fetchMetricoolPosts é obrigatório.");
@@ -276,13 +277,18 @@ export function createMetricoolBufferTransfer({
   if (!buffer || typeof buffer.channels !== "function" || typeof buffer.createPost !== "function") {
     throw namedError("TransferConfigError", "Integração Buffer inválida.");
   }
-  // Cache uploaded assets per source media so a re-run in this process reuses
-  // the same asset id and the Buffer idempotency fingerprint stays stable.
-  const assetCache = new Map();
+  if (!(assetCache instanceof Map)) {
+    throw namedError("TransferConfigError", "assetCache deve ser um Map.");
+  }
+  // Cache uploaded assets per source media so a re-run reuses the same asset
+  // id (no new download/upload) and the Buffer idempotency fingerprint stays
+  // stable. The route shares one cache across requests; the organization is
+  // part of the key because an asset belongs to the organization it was
+  // uploaded to. Bounded FIFO so a long-lived process cannot grow it forever.
 
   async function resolveAsset(post, channel) {
     const media = post.media[0];
-    const cacheKey = `${post.sourceId}\u0000${media.url}`;
+    const cacheKey = `${channel.organizationId}\u0000${post.sourceId}\u0000${media.url}`;
     if (assetCache.has(cacheKey)) return assetCache.get(cacheKey);
     if (typeof mediaResolver !== "function") return null;
     const resolved = await mediaResolver({ post, media, channel });
@@ -299,7 +305,10 @@ export function createMetricoolBufferTransfer({
       });
       asset = uploaded.asset;
     }
-    if (asset) assetCache.set(cacheKey, asset);
+    if (asset) {
+      if (assetCache.size >= 1000) assetCache.delete(assetCache.keys().next().value);
+      assetCache.set(cacheKey, asset);
+    }
     return asset;
   }
 
@@ -405,7 +414,12 @@ export function createMetricoolBufferTransfer({
           const result = await buffer.createPost(input, intentId);
           items.push({ ...planned, status: "transferred", bufferPostId: result.post.id });
         } catch (error) {
-          if (error?.name === "BufferWriteIndeterminateError") {
+          if (typeof error?.code === "string" && /^media_[a-z0-9_]+$/.test(error.code)) {
+            // Media resolution failed closed (allowlist, size, type, ...):
+            // never publish without the media and never call it a generic
+            // failure; the fixed code is the pending_manual reason.
+            items.push({ ...planned, status: "pending_manual", reason: error.code });
+          } else if (error?.name === "BufferWriteIndeterminateError") {
             stopped = true;
             items.push({ ...planned, status: "indeterminate", reason: "write_result_indeterminate" });
           } else {
@@ -475,6 +489,12 @@ export function registerMetricoolBufferTransferRoute({
   app, requireAdmin, requireWriteProtection, withMetricool, callTool, buffer,
   mediaResolver = null, clock
 }) {
+  // One asset cache for the life of the route, shared across requests, so
+  // re-running execute reuses the uploaded asset instead of downloading and
+  // uploading the same media again (and keeps the idempotency fingerprint
+  // stable). The transfer itself is still built per request because the
+  // Metricool client is session-bound.
+  const assetCache = new Map();
   app.post("/api/transfer/metricool-buffer", requireAdmin, requireWriteProtection, (req, res) => {
     res.set("Cache-Control", "no-store, no-cache, must-revalidate");
     res.set("Pragma", "no-cache");
@@ -486,6 +506,7 @@ export function registerMetricoolBufferTransferRoute({
         buffer,
         mediaResolver,
         clock,
+        assetCache,
         fetchMetricoolPosts: args => fetchScheduledPosts(client, { ...args, extendedRange: value.extendedRange }, callTool)
       });
       return transfer.run(value);

@@ -49,15 +49,31 @@ test('Integrações não estouram viewport mobile com textos extensos', { skip: 
 
   try {
     writeFileSync(page, html);
-    const result = spawnSync(chromium, [
-      '--headless', '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+    // Headless Chrome occasionally hangs on CI runners before dumping the DOM
+    // (observed 2026-12-11: the test step took ~34s vs ~5s on the previous
+    // green run, matching this spawn timeout, on a PR that touches no
+    // frontend/CSS). Retry once, with a fresh profile, only when no layout
+    // result was emitted at all (infra failure). A real overflow still fails
+    // on the measurements below and is never retried away.
+    const runChrome = (headlessFlag, profile) => spawnSync(chromium, [
+      headlessFlag, '--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage',
+      '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+      '--disable-background-networking', '--disable-sync', '--mute-audio',
       '--hide-scrollbars', '--window-size=500,900', '--virtual-time-budget=1000',
-      `--user-data-dir=${join(dir, 'chromium-profile')}`,
+      `--user-data-dir=${join(dir, profile)}`,
       '--dump-dom', `file://${page}`
-    ], { encoding: 'utf8', timeout: 30000 });
+    ], { encoding: 'utf8', timeout: 20000 });
+    const extractJson = result => [...(result.stdout || '')
+      .matchAll(/<pre id="layout-result">([^<]+)<\/pre>/g)].at(-1)?.[1];
+    let result = runChrome('--headless=new', 'chromium-profile');
+    let json = extractJson(result);
+    if (!json) {
+      result = runChrome('--headless', 'chromium-profile-retry');
+      json = extractJson(result);
+    }
     assert.ifError(result.error);
-    assert.equal(result.status, 0, result.stderr || 'Chromium failed');
-    const json = [...result.stdout.matchAll(/<pre id="layout-result">([^<]+)<\/pre>/g)].at(-1)?.[1];
+    assert.equal(result.status, 0,
+      `Chromium failed (status=${result.status} signal=${result.signal}): ${result.stderr || 'no stderr'}`);
     assert.ok(json, 'layout measurements should be emitted by the page');
     const measurements = JSON.parse(json);
     assert.ok(measurements.viewport <= 500, `expected a narrow mobile viewport, got ${measurements.viewport}px`);

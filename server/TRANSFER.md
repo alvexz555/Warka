@@ -77,12 +77,20 @@ vídeo MP4 até 50 MB) e só o anexa em contas Instagram `profile`/`business`
 (Reel para vídeo, post para imagem). O pipeline nunca publica sem a mídia
 original silenciosamente:
 
-- Sem um `mediaResolver` injetado que entregue os bytes (ou um asset já
-  existente), itens com mídia voltam `pending_manual/media_bytes_unavailable`.
-  **A rota atual não injeta resolver** — baixar o arquivo do Metricool com
-  segurança (allowlist de host, limites, sniffing) é etapa de validação
-  separada. Com resolver de bytes, o upload usa `uploadBufferMedia`
-  existente e o asset é cacheado por post de origem no processo.
+- A rota injeta o resolver seguro de `server/metricool-media-resolver.js`:
+  baixa somente de `https://static.metricool.com` (host exato, sem
+  subdomínios, credenciais ou porta não-padrão), revalida cada redirect
+  contra a mesma allowlist (máx. 3), com timeout total de 60s, limite de
+  tamanho por tipo (imagem 10 MB, vídeo 50 MB) imposto por `Content-Length`
+  e durante a leitura em streaming, content-type compatível com a extensão
+  (`application/octet-stream` só é aceito porque os bytes ainda passam pela
+  validação de magic bytes de `validateBufferMedia`) e filename sanitizado.
+  Falha de download vira `pending_manual` com motivo fixo (`media_*`, ex.:
+  `media_host_not_allowed`, `media_too_large`, `media_timeout`), sem vazar
+  URL nem texto upstream — nunca publica sem a mídia. O dry-run não baixa
+  nada; só relata `would_transfer`. O asset enviado é cacheado por post de
+  origem e organização, compartilhado entre requests do processo (FIFO,
+  máx. 1000), para reexecução não baixar nem subir de novo.
 - Mais de uma mídia, formato fora de JPG/PNG/MP4, ou mídia em canal de
   texto: `pending_manual` com motivo.
 - Instagram sem mídia: `pending_manual/instagram_requires_media`.
@@ -109,14 +117,18 @@ original silenciosamente:
 
 1. Conectar Metricool e Buffer reais e rodar **dry-run** no período da fila
    atual, conferindo normalização, mapeamento de canais e horários.
-2. Implementar e validar o `mediaResolver` (download seguro do
-   `static.metricool.com` ou outra fonte) e o upload real de um Reel.
+2. Validar o `mediaResolver` já implementado contra um post real: confirmar
+   que a mídia real vem de `static.metricool.com` (se vier de outro host ou
+   redirect externo, o item cai em `pending_manual` fail-closed) e o upload
+   real de um Reel.
 3. Executar **um** post de teste confirmado e reconciliar no Buffer,
    incluindo reexecução para provar a não-duplicação na conta real.
 4. Confirmar comportamento do agendamento `notification` do Instagram no
    aparelho e os scopes OAuth (`assets:write` incluso).
-5. Só depois considerar disparo periódico/automático (etapa Gemini), sempre
-   com confirmação humana antes de publicar.
+5. Importar o workflow n8n de `docs/n8n/` (inativo por padrão), configurar
+   credencial/variáveis e validar nós e o fluxo de aprovação na importação.
+   O disparo periódico nunca executa sem confirmação humana.
 
-Testes: `node --test test/metricool-buffer-transfer.test.js` (fetch e
+Testes: `node --test test/metricool-buffer-transfer.test.js
+test/metricool-media-resolver.test.js test/n8n-workflow.test.js` (fetch e
 Buffer simulados; nenhuma conta real é chamada).

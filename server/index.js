@@ -19,6 +19,7 @@ import { createGeminiStartupSmokeTest } from "./gemini-smoke.js";
 import { createBufferIntegration } from "./buffer.js";
 import { registerBufferRoutes, requireBufferWriteProtection } from "./buffer-routes.js";
 import { registerMetricoolBufferTransferRoute } from "./metricool-buffer-transfer.js";
+import { createMetricoolMediaResolver } from "./metricool-media-resolver.js";
 import { createBufferAnalytics } from "./buffer-analytics.js";
 
 const app = express();
@@ -208,17 +209,20 @@ registerBufferRoutes({
   analytics: createBufferAnalytics()
 });
 
-// Metricool -> Buffer fallback transfer. Dry-run by default; execute needs
-// explicit human confirmation in the request body. No media resolver is
-// wired yet, so media items report pending_manual instead of publishing
-// without their media (see server/TRANSFER.md).
+// Metricool -> Buffer fallback transfer. Dry-run by default and never
+// downloads media; execute needs explicit human confirmation in the request
+// body. The media resolver only downloads from the static.metricool.com
+// allowlist (see server/metricool-media-resolver.js); a resolver failure
+// reports the item as pending_manual with the resolver's fixed code instead
+// of publishing without its media (see server/TRANSFER.md).
 registerMetricoolBufferTransferRoute({
   app,
   requireAdmin,
   requireWriteProtection: requireBufferWriteProtection,
   withMetricool,
   callTool: callMetricoolTool,
-  buffer: bufferIntegration
+  buffer: bufferIntegration,
+  mediaResolver: createMetricoolMediaResolver()
 });
 
 const runGeminiStartupSmokeTest = createGeminiStartupSmokeTest({

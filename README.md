@@ -157,7 +157,7 @@ A suíte local usa `fetch` simulado e não publica nem agenda conteúdo real. Ex
 
 ## Transferência Metricool → Buffer (fallback)
 
-`POST /api/transfer/metricool-buffer` (admin) lê a fila agendada do Metricool e recria os posts no Buffer quando há bloqueio/limite no Metricool, sem apagar nada da origem e sem duplicar (chave de idempotência determinística por post). O padrão é `dry-run` (só relata o plano); `execute` exige `confirmed: true`. Itens que o fluxo Buffer atual não representa fielmente (mídia sem bytes resolvidos, TikTok/YouTube/Facebook, Instagram sem mídia) voltam `pending_manual` com motivo, nunca publicados degradados. Perfil Instagram no Buffer agenda só por notificação e sem áudio em alta. Fluxo completo, critério de fallback e pendências de validação real em [server/TRANSFER.md](server/TRANSFER.md).
+`POST /api/transfer/metricool-buffer` (admin) lê a fila agendada do Metricool e recria os posts no Buffer quando há bloqueio/limite no Metricool, sem apagar nada da origem e sem duplicar (chave de idempotência determinística por post). O padrão é `dry-run` (só relata o plano); `execute` exige `confirmed: true`. A mídia é baixada por resolver seguro com allowlist estrita (`https://static.metricool.com`, redirects revalidados, limites de tamanho/timeout, magic bytes); falha de download e itens que o fluxo Buffer atual não representa fielmente (TikTok/YouTube/Facebook, Instagram sem mídia) voltam `pending_manual` com motivo, nunca publicados degradados ou sem mídia. O workflow n8n importável em [docs/n8n/](docs/n8n/README.md) orquestra a checagem periódica com dry-run e confirmação humana antes do execute. Perfil Instagram no Buffer agenda só por notificação e sem áudio em alta. Fluxo completo, critério de fallback e pendências de validação real em [server/TRANSFER.md](server/TRANSFER.md).
 
 ## Segurança e operação
 
@@ -184,4 +184,4 @@ Os testes de integração substituem chamadas externas por respostas simuladas. 
 
 ## Integrações separadas ou futuras
 
-n8n e FFmpeg permanecem serviços/adaptadores separados. Não são considerados conectados enquanto suas credenciais, serviços e fluxos não forem configurados e validados.
+O workflow n8n em `docs/n8n/` é importável e vem inativo; só é considerado conectado depois de importado, com credencial/variáveis configuradas e fluxo de aprovação validado. FFmpeg permanece serviço/adaptador separado, não conectado.
