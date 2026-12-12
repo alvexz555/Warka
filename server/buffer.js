@@ -262,6 +262,20 @@ export function createBufferIntegration({
       intentId: effectiveIntentId,
       payload: input,
       execute: () => executeCreatePost(input),
+      // Re-running a completed intent recreates the post only when it is
+      // provably gone from the scheduled queue. A post whose due time has
+      // passed may already have been published, so absence then proves
+      // nothing and counts as existing. A truncated queue read also fails
+      // closed via the verification error path.
+      verifyCompleted: async result => {
+        const priorPost = result?.post;
+        if (!priorPost?.id) return true;
+        const dueAtMs = typeof priorPost.dueAt === "string" ? Date.parse(priorPost.dueAt) : NaN;
+        if (Number.isFinite(dueAtMs) && dueAtMs <= clock()) return true;
+        const { posts, truncated } = await scheduledPosts();
+        if (truncated) throw new Error("queue read truncated");
+        return posts.some(post => post.id === priorPost.id);
+      },
       clock
     });
   }

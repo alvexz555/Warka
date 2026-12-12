@@ -34,9 +34,10 @@ function payload(posts) {
   return { content: [{ type: "text", text: JSON.stringify({ data: posts }) }] };
 }
 
-function fakeBuffer({ channels, createImpl } = {}) {
-  const calls = { channels: 0, create: [], upload: [] };
+function fakeBuffer({ channels, createImpl, queueImpl } = {}) {
+  const calls = { channels: 0, create: [], upload: [], scheduled: 0 };
   const intents = new Map();
+  const queue = [];
   const buffer = {
     async channels() {
       calls.channels++;
@@ -47,6 +48,11 @@ function fakeBuffer({ channels, createImpl } = {}) {
           type: "profile", hasActiveMemberDevice: true, organizationId: "org-1" }
       ] };
     },
+    async scheduledPosts() {
+      calls.scheduled++;
+      if (queueImpl) return queueImpl(queue);
+      return { posts: queue.map(post => ({ ...post })), truncated: false };
+    },
     async uploadMedia(input) {
       calls.upload.push(input);
       return { asset: { id: "asset-1", kind: input.kind } };
@@ -54,20 +60,28 @@ function fakeBuffer({ channels, createImpl } = {}) {
     async createPost(input, intentId) {
       calls.create.push({ input, intentId });
       if (createImpl) return createImpl(input, intentId, calls.create.length);
-      // Simulate the real idempotency store: same intent + same payload
-      // returns the prior result without a second upstream write.
+      // Simulate the real idempotency store with queue verification: same
+      // intent returns the prior result only while that post still exists
+      // in the queue; a deleted copy is recreated under the same intent.
       const fingerprint = JSON.stringify(input);
       if (intents.has(intentId)) {
         const prior = intents.get(intentId);
-        assert.equal(prior.fingerprint, fingerprint);
-        return prior.result;
+        if (queue.some(post => post.id === prior.result.post.id)) {
+          assert.equal(prior.fingerprint, fingerprint);
+          return prior.result;
+        }
       }
-      const result = { post: { id: `buffer-${intents.size + 1}`, text: input.text, dueAt: input.dueAt ?? null } };
+      const result = { post: { id: `buffer-${calls.create.length}`, text: input.text,
+        dueAt: input.dueAt ?? "2026-12-13T21:00:00.000Z" } };
       intents.set(intentId, { fingerprint, result });
+      const channel = (channels ?? []).find(entry => entry.id === input.channelId) ||
+        { id: input.channelId, name: "alvex.rise", service: "instagram" };
+      queue.push({ id: result.post.id, text: input.text, dueAt: result.post.dueAt,
+        channel: { id: channel.id, name: channel.name, service: channel.service } });
       return result;
     }
   };
-  return { buffer, calls, intents };
+  return { buffer, calls, intents, queue };
 }
 
 function transferWith(posts, bufferOptions, extra = {}) {
@@ -139,11 +153,12 @@ test("execute creates once; re-running with the same intent does not duplicate",
   const first = await transfer.run({ ...args, mode: "execute" });
   assert.equal(first.summary.transferred, 2);
   const second = await transfer.run({ ...args, mode: "execute" });
-  assert.equal(second.summary.transferred, 2);
+  assert.equal(second.summary.skipped, 2, "copies still queued are not duplicated");
+  assert.ok(second.items.every(item => item.reason === "already_in_buffer_queue"));
   assert.equal(intents.size, 2, "only two upstream posts may exist");
   assert.deepEqual(
-    second.items.map(item => item.bufferPostId),
-    first.items.map(item => item.bufferPostId)
+    second.items.map(item => item.bufferPostId).sort(),
+    first.items.map(item => item.bufferPostId).sort()
   );
   const igInput = calls.create.find(call => call.input.channelId === "ch-ig").input;
   assert.equal(igInput.mode, "customScheduled");
@@ -306,4 +321,45 @@ test("route is admin + write-protected, dry-run by default, execute needs confir
   await handler({ body: { ...base, mode: "execute", confirmed: true } }, executed);
   assert.equal(executed.body.summary.transferred, 1);
   assert.equal(calls.create.length, 1);
+});
+
+test("copy deleted from Buffer queue is recreated on re-run; dry-run reflects it", async () => {
+  const { transfer, calls, queue } = transferWith([limitErrorPost(), metricoolPost()], {}, {
+    mediaResolver: async () => ({ asset: { id: "asset-1", kind: "video" } })
+  });
+  const first = await transfer.run({ ...args, mode: "execute" });
+  assert.equal(first.summary.transferred, 2);
+  assert.equal(queue.length, 2);
+
+  // Operator deletes the queued copies (e.g. to recreate in automatic mode
+  // after reconnecting the channel). Dry-run must show them transferable
+  // again, not suppressed by the deterministic intent.
+  queue.length = 0;
+  const dryRun = await transfer.run({ ...args });
+  assert.equal(dryRun.summary.would_transfer, 2);
+
+  const second = await transfer.run({ ...args, mode: "execute" });
+  assert.equal(second.summary.transferred, 2, "deleted copies are recreated");
+  assert.equal(queue.length, 2);
+  assert.notDeepEqual(
+    second.items.map(item => item.bufferPostId).sort(),
+    first.items.map(item => item.bufferPostId).sort(),
+    "recreated posts are new Buffer posts"
+  );
+  assert.equal(calls.create.length, 4);
+});
+
+test("queue verification failure fails closed and creates nothing", async () => {
+  const { transfer, calls } = transferWith([limitErrorPost(), metricoolPost()], {
+    queueImpl: async () => { throw new Error("transient upstream detail"); }
+  }, {
+    mediaResolver: async () => ({ asset: { id: "asset-1", kind: "video" } })
+  });
+  const dryRun = await transfer.run({ ...args });
+  assert.equal(dryRun.summary.pending_manual, 2);
+  assert.ok(dryRun.items.every(item => item.reason === "buffer_queue_unavailable"));
+  const executed = await transfer.run({ ...args, mode: "execute" });
+  assert.equal(executed.summary.pending_manual, 2);
+  assert.equal(calls.create.length, 0, "unverifiable queue must never create");
+  assert.equal(JSON.stringify(executed).includes("transient upstream detail"), false);
 });

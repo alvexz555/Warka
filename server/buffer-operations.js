@@ -184,7 +184,7 @@ export function createBufferOperations({ graphQL, requireConfigured, clock }) {
             id: post.id,
             text: post.text,
             dueAt: post.dueAt,
-            channel: { name: post.channel.name, service: post.channel.service }
+            channel: { id: typeof post.channel.id === "string" ? post.channel.id : null, name: post.channel.name, service: post.channel.service }
           });
           if (posts.length >= MAX_POSTS) { truncated = true; break; }
         }

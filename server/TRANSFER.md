@@ -112,6 +112,15 @@ Validado com as contas reais, pelo painel de transferência nas Integrações
   retry com backoff **só em leitura idempotente** e erro específico
   `buffer_rate_limited` (HTTP 429) se persistir. Escritas continuam de
   tentativa única.
+- **Idempotência verifica a fila real**: a chave determinística só suprime
+  uma reexecução enquanto a cópia anterior ainda está agendada no Buffer.
+  Dry-run e execute leem a fila antes de planejar — cópia presente vira
+  `skipped/already_in_buffer_queue`, cópia excluída pelo operador volta a
+  ser transferível e é recriada sob a mesma intent (inclusive com
+  `schedulingType` novo, ex. `notification` → `automatic` após reconectar
+  o canal). Leitura da fila que falha ou vem truncada falha fechado:
+  `pending_manual/buffer_queue_unavailable`, nada é criado. Post cujo
+  horário já passou conta como existente (pode já ter publicado).
 
 ## Limites conhecidos
 

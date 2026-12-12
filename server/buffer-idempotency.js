@@ -22,7 +22,7 @@ export function validateIntentId(value) {
  * Persist a write claim before any upstream work, run it without holding the store lock,
  * then persist its outcome. Any crash or persistence failure leaves a fail-closed claim.
  */
-export async function runIdempotentBufferWrite({ store, intentId, payload, execute, clock = () => Date.now() }) {
+export async function runIdempotentBufferWrite({ store, intentId, payload, execute, verifyCompleted = null, clock = () => Date.now() }) {
   if (!validateIntentId(intentId)) {
     throw namedError("BufferInvalidInputError", "Identificador de intenção inválido.");
   }
@@ -36,6 +36,39 @@ export async function runIdempotentBufferWrite({ store, intentId, payload, execu
     prior = state.intents[intentId] || null;
     if (!prior) state.intents[intentId] = { fingerprint, status: "in_progress", created_at: clock() };
   });
+
+  if (prior?.status === "completed" && typeof verifyCompleted === "function") {
+    // A completed intent only suppresses a re-run while its post still
+    // exists. If the operator deleted the post from the Buffer queue (e.g.
+    // to recreate it after reconnecting a channel), the same deterministic
+    // intent must be allowed to create it again instead of returning the
+    // stale result forever. Verification failure fails closed: never create
+    // when existence cannot be proven either way.
+    let exists;
+    try {
+      exists = await verifyCompleted(prior.result);
+    } catch {
+      throw namedError("BufferQueueVerificationError",
+        "Não foi possível verificar se o post anterior ainda existe na fila do Buffer; nada foi criado.");
+    }
+    if (!exists) {
+      let reclaimed = false;
+      await store.update(state => {
+        state.intents ||= {};
+        const record = state.intents[intentId];
+        if (record?.status === "completed" &&
+            record.result?.post?.id === prior.result?.post?.id) {
+          state.intents[intentId] = { fingerprint, status: "in_progress", created_at: clock() };
+          reclaimed = true;
+        }
+      });
+      if (!reclaimed) {
+        throw namedError("BufferWriteIndeterminateError",
+          "O estado desta intenção mudou durante a verificação; reconcilie antes de qualquer nova ação.");
+      }
+      prior = null;
+    }
+  }
 
   if (prior) {
     if (prior.fingerprint !== fingerprint) {
