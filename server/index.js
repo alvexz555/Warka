@@ -21,6 +21,7 @@ import { registerBufferRoutes, requireBufferWriteProtection } from "./buffer-rou
 import { registerMetricoolBufferTransferRoute } from "./metricool-buffer-transfer.js";
 import { createMetricoolMediaResolver } from "./metricool-media-resolver.js";
 import { createBufferAnalytics } from "./buffer-analytics.js";
+import { buildOperationalContext } from "./gemini-context.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
@@ -111,7 +112,6 @@ app.get("/api/admin/status", requireAdmin, (_, res) =>
 );
 
 registerOAuthRoutes({ app, requireAdmin, createMetricoolOAuthProvider, createClient, connectMetricool, frontendRedirect, metricoolUrl, metricoolSession, describeOAuthErrorSafe });
-registerGeminiRoutes({ app, requireAdmin, gemini });
 
 async function withMetricool(req, res, operation) {
   let mcpConnected = false;
@@ -202,6 +202,12 @@ registerScheduledPostsRoute({
 registerMetricoolCallRoute({ app, requireAdmin, withMetricool, callTool: callMetricoolTool });
 
 const bufferIntegration = createBufferIntegration();
+registerGeminiRoutes({
+  app,
+  requireAdmin,
+  gemini,
+  contextProvider: () => buildOperationalContext({ buffer: bufferIntegration })
+});
 registerBufferRoutes({
   app,
   requireAdmin,
