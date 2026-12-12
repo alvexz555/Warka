@@ -51,6 +51,33 @@ function bufferAnalyticsRenderChannels(channels){
   });
   select.value='';
 }
+function bufferAnalyticsHasAdminToken(){
+  try{
+    const input=document.getElementById('warka-admin-token');
+    return Boolean((input&&input.value.trim())||
+      (typeof sessionStorage!=='undefined'&&sessionStorage.getItem('warka-admin-token')));
+  }catch{return false;}
+}
+function bufferAnalyticsErrorCode(error){
+  if(typeof error?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(error.code))return error.code;
+  if(typeof error?.message==='string'&&/^[a-z][a-z0-9_]{0,79}$/.test(error.message))return error.message;
+  return '';
+}
+function bufferAnalyticsChannelErrorMessage(error){
+  const code=bufferAnalyticsErrorCode(error);
+  const message=typeof error?.message==='string'?error.message:'';
+  if(!bufferAnalyticsHasAdminToken()||/token administrativo/i.test(message))
+    return 'Falta o token administrativo: informe-o em Integrações e clique em “Carregar canais” de novo.';
+  if(error?.status===401||/não autorizado/i.test(message))
+    return 'Token administrativo recusado pelo servidor. Confira o token em Integrações e tente de novo.';
+  if(['authorization_required','reauthorization_required'].includes(code))
+    return 'O Buffer ainda não está conectado (ou a autorização expirou). Conecte o Buffer em Integrações e volte aqui.';
+  if(code==='buffer_rate_limited'||error?.status===429)
+    return 'O Buffer limitou as consultas temporariamente. Aguarde alguns instantes e clique em “Carregar canais” de novo.';
+  if(code==='buffer_unavailable')
+    return 'O Buffer não respondeu agora (instabilidade temporária). Tente “Carregar canais” novamente em instantes.';
+  return 'Não foi possível carregar os canais do Buffer. Verifique a conexão em Integrações e tente novamente.';
+}
 async function loadBufferAnalyticsChannels(){
   if(bufferAnalyticsChannelsLoading||bufferAnalyticsLoading)return {ok:false};
   bufferAnalyticsChannelsLoading=true;bufferAnalyticsUpdateControls();bufferAnalyticsClearResults();
@@ -68,7 +95,7 @@ async function loadBufferAnalyticsChannels(){
     return {ok:true,count:bufferAnalyticsChannels.length};
   }catch(error){
     bufferAnalyticsChannels=[];bufferAnalyticsRenderChannels([]);
-    bufferAnalyticsSetNote('Não foi possível carregar canais do Buffer. Verifique a conexão e tente novamente.');
+    bufferAnalyticsSetNote(bufferAnalyticsChannelErrorMessage(error));
     return {ok:false,error:'channel request failed'};
   }finally{bufferAnalyticsChannelsLoading=false;bufferAnalyticsUpdateControls();}
 }
@@ -95,7 +122,7 @@ function bufferAnalyticsRender(payload){
   const root=bufferAnalyticsElement('buffer-analytics-results');if(!root)return {ok:true,count:payload.metrics.length};
   root.replaceChildren();
   if(payload.metrics.length===0){
-    const empty=document.createElement('p');empty.className='empty-note';empty.textContent='Nenhuma métrica foi retornada para este canal no período consultado.';root.appendChild(empty);
+    const empty=document.createElement('p');empty.className='empty-note';empty.textContent='Nenhuma métrica foi retornada para este canal nos últimos 30 dias. Isso pode significar ausência de dado na rede (não é zero confirmado) ou nenhuma publicação com métrica no período.';root.appendChild(empty);
   }else{
     const list=document.createElement('dl');
     list.style.cssText='display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;margin:0';
@@ -114,8 +141,12 @@ function bufferAnalyticsRender(payload){
 function bufferAnalyticsErrorMessage(error){
   const code=typeof error?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(error.code)?error.code:
     typeof error?.message==='string'&&/^[a-z][a-z0-9_]{0,79}$/.test(error.message)?error.message:'';
-  if(['BUFFER_ANALYTICS_NOT_CONFIGURED','not_configured'].includes(code))return 'Analytics Buffer não configurado no servidor. A chave pessoal deve ser definida apenas no servidor; não a informe aqui.';
-  if(code==='channel_unavailable')return 'Canal indisponível para a chave de Analytics. Confira se ela pertence à mesma conta conectada ao Buffer.';
+  if(['BUFFER_ANALYTICS_NOT_CONFIGURED','not_configured'].includes(code))return 'Falta configurar a chave pessoal do Buffer no servidor: a variável BUFFER_PERSONAL_API_KEY (chave pessoal com acesso insightsRead) precisa ser adicionada às variáveis do serviço Warka no Render. Sem ela o Buffer não libera métricas — a conexão OAuth sozinha não basta. Não cole a chave aqui na interface.';
+  if(code==='channel_unavailable')return 'Canal indisponível para a chave de Analytics. Confira se a chave pessoal pertence à mesma conta conectada ao Buffer.';
+  if(code==='buffer_access_denied')return 'O Buffer recusou a chave pessoal de Analytics. Confira se ela é da mesma conta e tem acesso insightsRead.';
+  if(code==='buffer_rate_limited')return 'O Buffer limitou as consultas temporariamente. Aguarde alguns instantes e consulte de novo.';
+  if(code==='buffer_unavailable')return 'O Buffer não respondeu agora (instabilidade temporária). Tente consultar novamente em instantes.';
+  if(!bufferAnalyticsHasAdminToken())return 'Falta o token administrativo: informe-o em Integrações e consulte de novo.';
   return code?`Não foi possível consultar Analytics Buffer (código: ${code}).`:'Não foi possível consultar Analytics Buffer. Verifique a conexão e tente novamente.';
 }
 async function loadBufferAnalytics(){
@@ -143,6 +174,23 @@ async function loadBufferAnalytics(){
     if(requestId===bufferAnalyticsRequestId){bufferAnalyticsLoading=false;bufferAnalyticsUpdateControls();}
   }
 }
+async function bufferAnalyticsAutoStart(){
+  if(!bufferAnalyticsHasAdminToken()){
+    bufferAnalyticsSetNote('Passo 1: informe o token administrativo em Integrações. Depois volte aqui: os canais carregam sozinhos, é só selecionar e consultar.');
+    return {ok:false,error:'token missing'};
+  }
+  try{
+    const status=await bufferRequest('/api/buffer/analytics/status');
+    if(status&&status.configured===false){
+      bufferAnalyticsSetNote('Falta configurar a chave pessoal do Buffer no servidor (variável BUFFER_PERSONAL_API_KEY no Render, com acesso insightsRead). Sem ela não há métricas; a conexão OAuth sozinha não basta. Não cole a chave aqui.');
+      return {ok:false,error:'not configured'};
+    }
+  }catch(error){
+    bufferAnalyticsSetNote(bufferAnalyticsChannelErrorMessage(error));
+    return {ok:false,error:'status request failed'};
+  }
+  return loadBufferAnalyticsChannels();
+}
 function bufferAnalyticsInit(){
   const load=bufferAnalyticsElement('buffer-analytics-load-channels');
   if(load)load.addEventListener('click',loadBufferAnalyticsChannels);
@@ -150,6 +198,9 @@ function bufferAnalyticsInit(){
   if(query)query.addEventListener('click',loadBufferAnalytics);
   const select=bufferAnalyticsElement('buffer-analytics-channel');
   if(select)select.addEventListener('change',()=>{bufferAnalyticsClearResults();bufferAnalyticsUpdateControls();});
+  const tokenInput=bufferAnalyticsElement('warka-admin-token');
+  if(tokenInput)tokenInput.addEventListener('change',()=>{if(bufferAnalyticsHasAdminToken())bufferAnalyticsAutoStart();});
   bufferAnalyticsUpdateControls();
+  bufferAnalyticsAutoStart();
 }
 bufferAnalyticsInit();

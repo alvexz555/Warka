@@ -78,6 +78,7 @@ async function connectMetricool(){
   }
 }
 function setMetricoolState(state, detail=''){
+  if(typeof window!=='undefined'&&window.warkaOverview)window.warkaOverview.note('metricool',state);
   const items=[
     ['metricool-overview-badge',state==='connected'?'Conectado':state==='checking'?'Verificando…':state==='unknown'?'Não verificado':'Desconectado'],
     ['metricool-activity-badge',state==='connected'?'Online':state==='checking'?'Verificando…':state==='unknown'?'Não verificado':'Offline'],

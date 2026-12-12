@@ -19,6 +19,31 @@ if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutp
     geminiNote.textContent = message;
     geminiGenerateButton.disabled = !ready || geminiBusy;
     geminiBufferTransferButton.disabled = !geminiGeneratedText || geminiBusy;
+    // Visão geral só afirma "Conectado" depois desta verificação real.
+    const overviewValue = document.getElementById('overview-gemini-value');
+    if (overviewValue) overviewValue.textContent = ready ? 'Conectado' : label;
+    const overviewDetail = document.getElementById('overview-gemini-detail');
+    if (overviewDetail) overviewDetail.textContent = message;
+    const activityDetail = document.getElementById('overview-gemini-activity-detail');
+    if (activityDetail) activityDetail.textContent = message;
+    for (const id of ['overview-gemini-activity-badge', 'overview-gemini-connector-badge']) {
+      const badge = document.getElementById(id);
+      if (badge) { badge.textContent = ready ? 'Conectado' : label; badge.className = 'tag ' + (ready ? 'good' : 'warn'); }
+    }
+    if (typeof window !== 'undefined' && window.warkaOverview) {
+      window.warkaOverview.note('gemini', ready ? 'connected'
+        : label === 'Verificando…' ? 'checking'
+        : label === 'Não verificado' ? 'unknown'
+        : label === 'Não configurado' ? 'not-configured' : 'error');
+    }
+  }
+
+  function geminiHasAdminToken() {
+    try {
+      const input = document.getElementById('warka-admin-token');
+      return Boolean((input && input.value.trim()) ||
+        (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('warka-admin-token')));
+    } catch { return false; }
   }
 
   function transferGeminiTextToBuffer() {
@@ -118,6 +143,18 @@ if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutp
       geminiOutput.setAttribute('aria-busy', 'false');
     }
   }
+
+  // Verificação automática ao abrir, como Metricool e Buffer já fazem:
+  // com token, confere de verdade; sem token, nada é afirmado.
+  if (geminiHasAdminToken()) {
+    checkGeminiStatus();
+  } else {
+    setGeminiState('Não verificado', 'Informe o token em Integrações para verificar o Gemini.');
+  }
+  const geminiTokenInput = document.getElementById('warka-admin-token');
+  if (geminiTokenInput) geminiTokenInput.addEventListener('change', () => {
+    if (geminiHasAdminToken()) checkGeminiStatus();
+  });
 
   geminiCheckButton.addEventListener('click', checkGeminiStatus);
   geminiGenerateButton.addEventListener('click', generateGeminiText);
