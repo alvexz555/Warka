@@ -46,6 +46,7 @@ function publicError(error) {
     BufferSchemaError: [502, "buffer_response_invalid"],
     BufferPaginationError: [502, "buffer_pagination_invalid"],
     BufferUpstreamError: [502, "buffer_unavailable"],
+    BufferRateLimitError: [429, "buffer_rate_limited"],
     BufferInvalidInputError: [400, "invalid_post_input"],
     BufferChannelNotFoundError: [404, "channel_unavailable"],
     BufferSchedulingUnsupportedError: [422, "scheduling_type_unsupported"],

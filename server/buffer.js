@@ -8,7 +8,8 @@ export function createBufferIntegration({
   env = process.env,
   fetchImpl = globalThis.fetch,
   clock = () => Date.now(),
-  storeFactory = createBufferStore
+  storeFactory = createBufferStore,
+  sleepImpl = ms => new Promise(resolve => setTimeout(resolve, ms))
 } = {}) {
   let storePromise = null;
   let refreshInFlight = null;
@@ -196,7 +197,7 @@ export function createBufferIntegration({
     const refreshed = await refreshInFlight;
     return refreshed.access_token;
   }
-  async function graphQL(query, variables = {}, { write = false } = {}) {
+  async function graphQLOnce(query, variables = {}, { write = false } = {}) {
     const token = await accessToken();
     let response;
     try {
@@ -226,11 +227,31 @@ export function createBufferIntegration({
       if (code === "UNAUTHENTICATED" || code === "UNAUTHORIZED") {
         throw oauthError("BufferReauthorizationRequiredError", "Buffer não autorizou a leitura; reconecte a integração.");
       }
+      if (!write && (code === "RATE_LIMITED" || code === "TOO_MANY_REQUESTS")) {
+        throw oauthError("BufferRateLimitError", "O Buffer limitou temporariamente as consultas; aguarde alguns instantes e tente novamente.");
+      }
       throw oauthError(write ? "BufferWriteIndeterminateError" : "BufferGraphQLError", write
         ? "Buffer não confirmou a criação do post."
         : "Buffer retornou um erro GraphQL ao consultar posts.");
     }
     return payload?.data;
+  }
+  async function graphQL(query, variables = {}, { write = false } = {}) {
+    // Reads are idempotent: a burst of writes (e.g. a Metricool -> Buffer
+    // transfer) can leave the Buffer API rate-limiting or briefly
+    // unavailable, so retry transient read failures with short backoff.
+    // Writes are never retried automatically.
+    const delays = [600, 1_500];
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await graphQLOnce(query, variables, { write });
+      } catch (error) {
+        const transient = error?.name === "BufferRateLimitError" || error?.name === "BufferUpstreamError";
+        if (write || !transient || attempt >= delays.length) throw error;
+        const retryAfterMs = Number(error.retryAfterMs);
+        await sleepImpl(Number.isFinite(retryAfterMs) && retryAfterMs > 0 ? retryAfterMs : delays[attempt]);
+      }
+    }
   }
   const { channels, createPost: executeCreatePost, scheduledPosts } = createBufferOperations({ graphQL, requireConfigured, clock });
   async function createPost(input, intentId) {

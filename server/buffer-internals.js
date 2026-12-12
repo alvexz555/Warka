@@ -112,6 +112,12 @@ async function parseJsonResponse(response, serviceName) {
     }
     if (response.status === 401) throw oauthError("BufferReauthorizationRequiredError", "A autorização Buffer expirou ou foi revogada; reconecte a integração.");
     if (response.status === 403) throw oauthError("BufferScopeError", "O acesso solicitado foi recusado pelo Buffer.");
+    if (response.status === 429) {
+      const error = oauthError("BufferRateLimitError", "O Buffer limitou temporariamente as consultas; aguarde alguns instantes e tente novamente.");
+      const retryAfter = Number(response.headers?.get?.("retry-after"));
+      if (Number.isFinite(retryAfter) && retryAfter > 0) error.retryAfterMs = Math.min(retryAfter * 1_000, 5_000);
+      throw error;
+    }
     throw oauthError("BufferUpstreamError", `A API Buffer respondeu com HTTP ${response.status}.`);
   }
   return result;
