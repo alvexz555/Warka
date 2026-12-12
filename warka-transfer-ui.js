@@ -46,6 +46,8 @@ if (transferBrandInput && transferStartInput && transferEndInput && transferTime
     media_download_failed: 'download da mídia falhou',
     source_post_unrecognized: 'post do Metricool não reconhecido',
     draft: 'rascunho no Metricool',
+    already_in_buffer_queue: 'já está na fila do Buffer (não duplica)',
+    buffer_queue_unavailable: 'não foi possível ler a fila atual do Buffer',
     already_published: 'já publicado',
     provider_not_transferable: 'provedor não transferível',
     fallback_not_triggered: 'fallback não disparado (sem bloqueio detectado e sem forçar)',
@@ -120,9 +122,26 @@ if (transferBrandInput && transferStartInput && transferEndInput && transferTime
       lines.push('Atenção: há item indeterminado. Confira no Buffer antes de qualquer nova execução; nada é repetido automaticamente.');
     }
     transferSummary.textContent = lines.join('\n');
-    const detailLines = items.slice(0, 100).map(item =>
-      [item.network || 'rede?', item.dueAt || '', statusLabels[item.status] || item.status,
-       item.reason ? '(' + (reasonLabels[item.reason] || item.reason) + ')' : ''].filter(Boolean).join(' · '));
+    const mediaLabels = { video: 'vídeo', image: 'imagem' };
+    const detailLines = items.slice(0, 100).map(item => {
+      let when = item.dueAt || '';
+      const parsed = Date.parse(item.dueAt || '');
+      if (Number.isFinite(parsed)) {
+        try {
+          when = new Intl.DateTimeFormat('pt-BR', {
+            timeZone: transferTimezoneInput.value.trim() || TRANSFER_TIMEZONE,
+            day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false
+          }).format(new Date(parsed)).replace(',', '');
+        } catch { /* mantém ISO */ }
+      }
+      const media = item.mediaKind ? (mediaLabels[item.mediaKind] || item.mediaKind) +
+        (item.mediaCount > 1 ? ' ×' + item.mediaCount : '') : 'sem mídia';
+      const caption = typeof item.textPreview === 'string' && item.textPreview.trim()
+        ? '“' + item.textPreview.trim() + '”' : 'sem legenda exibida';
+      return [item.network || 'rede?', when, media, caption,
+        statusLabels[item.status] || item.status,
+        item.reason ? '(' + (reasonLabels[item.reason] || item.reason) + ')' : ''].filter(Boolean).join(' · ');
+    });
     if (items.length > 100) detailLines.push('… e mais ' + (items.length - 100) + ' item(ns).');
     transferDetails.textContent = detailLines.join('\n') || 'Nenhum item na janela.';
     return { counts, total };

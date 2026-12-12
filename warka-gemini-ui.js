@@ -88,7 +88,14 @@ if (geminiCheckButton && geminiGenerateButton && geminiPromptInput && geminiOutp
         return;
       }
       const model = typeof data.model === 'string' && data.model ? data.model : 'modelo informado pelo backend';
-      setGeminiState('Configurado', 'Chave presente no backend · modelo ' + model + '. A conexão será validada ao gerar texto.', true);
+      if (data.verified !== true) {
+        // Chave presente não é conexão: só afirma "Conectado" após o backend
+        // confirmar a chave e o modelo na API do Gemini.
+        setGeminiState('Não validado', (typeof data.error === 'string' && data.error ? data.error + ' ' : '') +
+          'Chave presente no backend · modelo ' + model + ', mas a conexão não foi confirmada.');
+        return;
+      }
+      setGeminiState('Conectado', 'Conexão verificada na API do Gemini · modelo ' + model + '.', true);
     } catch (error) {
       setGeminiState('Indisponível', error?.message || 'Não foi possível verificar o Gemini.');
     } finally {
