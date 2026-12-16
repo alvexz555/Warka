@@ -1,7 +1,7 @@
 import { GeminiServiceError } from "./gemini.js";
 import { wrapPromptWithContext } from "./gemini-context.js";
 
-export function registerGeminiRoutes({ app, requireAdmin, gemini, contextProvider = null }) {
+export function registerGeminiRoutes({ app, requireAdmin, gemini, contextProvider = null, memoryLog = null }) {
   app.get("/api/gemini/status", requireAdmin, async (_, res) => {
     // Status verificado de verdade: chave presente não basta para dizer
     // "conectado". verify() consulta o modelo na API (com cache curto).
@@ -39,6 +39,7 @@ export function registerGeminiRoutes({ app, requireAdmin, gemini, contextProvide
         }
       }
       const result = await gemini.generate(finalPrompt);
+      memoryLog?.({ actor: 'warka', action: 'gemini.generate', status: 'ok', detail: {} });
       return res.json({ ok: true, ...result });
     } catch (error) {
       const status = Number.isInteger(error?.status) && error.status >= 400 && error.status <= 599

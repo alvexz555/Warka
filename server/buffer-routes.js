@@ -84,7 +84,7 @@ export function requireBufferWriteProtection(req, res, next) {
   return next();
 }
 
-export function registerBufferRoutes({ app, requireAdmin, buffer, analytics = null, frontendOrigin = process.env.WARKA_ALLOWED_ORIGIN }) {
+export function registerBufferRoutes({ app, requireAdmin, buffer, analytics = null, memoryLog = null, frontendOrigin = process.env.WARKA_ALLOWED_ORIGIN }) {
   const frontendUrl = safeFrontendReturnUrl(process.env.WARKA_FRONTEND_URL || frontendOrigin, frontendOrigin);
   app.get("/api/buffer/status", requireAdmin, async (_req, res) => {
     setNoStore(res);
