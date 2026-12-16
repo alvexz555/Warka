@@ -195,8 +195,11 @@ export function registerBufferRoutes({ app, requireAdmin, buffer, analytics = nu
       if (typeof intentId !== "string" || !/^[A-Za-z0-9._:-]{16,128}$/.test(intentId)) {
         return res.status(400).json({ error: "idempotency_key_required" });
       }
-      return res.status(201).json(await buffer.createPost(postInput, intentId));
+      const created = await buffer.createPost(postInput, intentId);
+      memoryLog?.({ actor: 'warka', action: 'buffer.post.create', status: 'ok', detail: {} });
+      return res.status(201).json(created);
     } catch (error) {
+      memoryLog?.({ actor: 'warka', action: 'buffer.post.create', status: 'error', detail: {} });
       const [status, code] = publicError(error);
       return res.status(status).json({ error: code });
     }
