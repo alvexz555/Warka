@@ -84,7 +84,7 @@ export function requireBufferWriteProtection(req, res, next) {
   return next();
 }
 
-export function registerBufferRoutes({ app, requireAdmin, buffer, analytics = null, frontendOrigin = process.env.WARKA_ALLOWED_ORIGIN }) {
+export function registerBufferRoutes({ app, requireAdmin, buffer, analytics = null, memoryLog = null, frontendOrigin = process.env.WARKA_ALLOWED_ORIGIN }) {
   const frontendUrl = safeFrontendReturnUrl(process.env.WARKA_FRONTEND_URL || frontendOrigin, frontendOrigin);
   app.get("/api/buffer/status", requireAdmin, async (_req, res) => {
     setNoStore(res);
@@ -195,8 +195,11 @@ export function registerBufferRoutes({ app, requireAdmin, buffer, analytics = nu
       if (typeof intentId !== "string" || !/^[A-Za-z0-9._:-]{16,128}$/.test(intentId)) {
         return res.status(400).json({ error: "idempotency_key_required" });
       }
-      return res.status(201).json(await buffer.createPost(postInput, intentId));
+      const created = await buffer.createPost(postInput, intentId);
+      memoryLog?.({ actor: 'warka', action: 'buffer.post.create', status: 'ok', detail: {} });
+      return res.status(201).json(created);
     } catch (error) {
+      memoryLog?.({ actor: 'warka', action: 'buffer.post.create', status: 'error', detail: {} });
       const [status, code] = publicError(error);
       return res.status(status).json({ error: code });
     }

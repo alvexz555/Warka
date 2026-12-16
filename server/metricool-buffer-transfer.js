@@ -535,7 +535,7 @@ export function validateTransferInput(body) {
 // itself is built per request with the session client bound in.
 export function registerMetricoolBufferTransferRoute({
   app, requireAdmin, requireWriteProtection, withMetricool, callTool, buffer,
-  mediaResolver = null, clock
+  mediaResolver = null, clock, memoryLog = null
 }) {
   // One asset cache for the life of the route, shared across requests, so
   // re-running execute reuses the uploaded asset instead of downloading and
@@ -557,7 +557,7 @@ export function registerMetricoolBufferTransferRoute({
         assetCache,
         fetchMetricoolPosts: args => fetchScheduledPosts(client, { ...args, extendedRange: value.extendedRange }, callTool)
       });
-      return transfer.run(value);
+      return transfer.run(value).then(result => { memoryLog?.({ actor: 'warka', action: 'transfer.execute', status: value.confirmed ? 'ok' : 'dry_run', detail: {} }); return result; });
     });
   });
 }

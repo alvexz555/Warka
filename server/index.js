@@ -22,6 +22,8 @@ import { registerMetricoolBufferTransferRoute } from "./metricool-buffer-transfe
 import { createMetricoolMediaResolver } from "./metricool-media-resolver.js";
 import { createBufferAnalytics } from "./buffer-analytics.js";
 import { buildOperationalContext } from "./gemini-context.js";
+import { MemoryStore } from "./memory-store.js";
+import { registerMemoryRoutes } from "./memory-routes.js";
 
 const app = express();
 const port = Number(process.env.PORT || 8787);
@@ -202,16 +204,33 @@ registerScheduledPostsRoute({
 registerMetricoolCallRoute({ app, requireAdmin, withMetricool, callTool: callMetricoolTool });
 
 const bufferIntegration = createBufferIntegration();
+// Etapa 3: memória operacional. Sem DATABASE_URL, rotas respondem 503 e o
+// restante do backend segue igual; falha de log nunca vira falha da operação.
+let memoryStore = null;
+if (process.env.DATABASE_URL) {
+  MemoryStore.create({ connectionString: process.env.DATABASE_URL })
+    .then(store => { memoryStore = store; })
+    .catch(error => console.error("MemoryStore indisponível:", error.message));
+}
+const memoryLog = event => { if (memoryStore) memoryStore.logEvent(event).catch(e => console.error("memory log:", e.message)); };
+const memoryStoreProxy = new Proxy({}, { get: (_, prop) => (...args) => {
+  if (!memoryStore) { const e = new Error("Memória operacional indisponível (DATABASE_URL)."); e.status = 503; throw e; }
+  return memoryStore[prop](...args);
+} });
+registerMemoryRoutes({ app, requireAdmin, requireWriteProtection: requireBufferWriteProtection, store: memoryStoreProxy });
+
 registerGeminiRoutes({
   app,
   requireAdmin,
   gemini,
+  memoryLog,
   contextProvider: () => buildOperationalContext({ buffer: bufferIntegration })
 });
 registerBufferRoutes({
   app,
   requireAdmin,
   buffer: bufferIntegration,
+  memoryLog,
   analytics: createBufferAnalytics()
 });
 
@@ -228,7 +247,8 @@ registerMetricoolBufferTransferRoute({
   withMetricool,
   callTool: callMetricoolTool,
   buffer: bufferIntegration,
-  mediaResolver: createMetricoolMediaResolver()
+  mediaResolver: createMetricoolMediaResolver(),
+  memoryLog
 });
 
 const runGeminiStartupSmokeTest = createGeminiStartupSmokeTest({
