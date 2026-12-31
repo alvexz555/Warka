@@ -5,9 +5,9 @@
   const style = document.createElement('style');
   style.textContent = `
     .brand{position:relative}
-    .warka-speech{position:fixed;left:0;bottom:132px;z-index:1001;padding:8px 11px;border:2px solid #e65b78;border-radius:12px;background:#fff;color:#25252a;font-size:11px;font-weight:700;line-height:1.35;max-width:190px;box-shadow:0 4px 12px rgba(230,91,120,.16);cursor:pointer;transition:background .2s;will-change:transform;white-space:nowrap}
+    .warka-speech{position:fixed;left:0;bottom:132px;z-index:1001;padding:8px 11px;border:2px solid #e65b78;border-radius:12px;background:#fff;color:#25252a;font-size:11px;font-weight:700;line-height:1.35;max-width:190px;box-shadow:0 4px 12px rgba(230,91,120,.16);cursor:pointer;transition:background .2s,opacity .25s;will-change:transform;white-space:nowrap;opacity:0;pointer-events:none}
     .warka-speech:hover{background:#fff6f8}
-    .warka-speech:before{content:"";position:absolute;bottom:-7px;left:50%;width:10px;height:10px;margin-left:-5px;background:#fff;border-right:2px solid #e65b78;border-bottom:2px solid #e65b78;transform:rotate(45deg)}
+    .warka-speech:before{content:"";position:absolute;bottom:-7px;left:var(--tail-left,50%);width:10px;height:10px;margin-left:-5px;background:#fff;border-right:2px solid #e65b78;border-bottom:2px solid #e65b78;transform:rotate(45deg)}
     .warka-speech:focus-visible{outline:2px solid #e65b78;outline-offset:3px}
     .brand.warka-intro-trigger{cursor:pointer;border:0;background:transparent;text-align:left;width:100%;border-radius:10px;padding:8px 12px;margin:-8px -12px;transition:background .2s}
     .brand.warka-intro-trigger:hover{background:#fff5f5}
@@ -88,13 +88,25 @@
       lineIndex = (lineIndex + 1) % lines.length;
       speech.textContent = lines[lineIndex];
     });
+    const walkerCanvas = walker.querySelector('canvas');
     const followWalker = () => {
       const rect = walker.getBoundingClientRect();
+      const center = rect.left + rect.width / 2;
       const x = Math.min(
-        Math.max(rect.left + rect.width / 2 - speech.offsetWidth / 2, 8),
+        Math.max(center - speech.offsetWidth / 2, 8),
         window.innerWidth - speech.offsetWidth - 8
       );
       speech.style.transform = 'translateX(' + x + 'px)';
+      // Rabicho sempre apontando pro centro da personagem, mesmo com o
+      // balão encostado na borda da tela (nada de balão torto).
+      const tail = Math.min(Math.max(center - x, 14), speech.offsetWidth - 14);
+      speech.style.setProperty('--tail-left', tail + 'px');
+      // Balão só surge depois que a Warka já apareceu por completo:
+      // enquanto a chama azul tá lá (canvas ainda transparente), some.
+      const canvasOpacity = walkerCanvas ? parseFloat(walkerCanvas.style.opacity || '1') : 1;
+      const visible = canvasOpacity >= 0.99;
+      speech.style.opacity = visible ? '1' : '0';
+      speech.style.pointerEvents = visible ? 'auto' : 'none';
       requestAnimationFrame(followWalker);
     };
     requestAnimationFrame(followWalker);
