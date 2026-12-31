@@ -4,6 +4,11 @@
 
   const style = document.createElement('style');
   style.textContent = `
+    .brand{position:relative}
+    .warka-speech{display:inline-block;position:relative;margin-top:13px;padding:8px 11px;border:2px solid #e65b78;border-radius:12px;background:#fff;color:#25252a;font-size:11px;font-weight:700;line-height:1.35;max-width:190px;box-shadow:0 4px 12px rgba(230,91,120,.09);cursor:pointer;transition:background .2s,transform .2s}
+    .warka-speech:hover{background:#fff6f8;transform:translateY(-1px)}
+    .warka-speech:before{content:"";position:absolute;top:-7px;left:18px;width:10px;height:10px;background:#fff;border-left:2px solid #e65b78;border-top:2px solid #e65b78;transform:rotate(45deg)}
+    .warka-speech:focus-visible{outline:2px solid #e65b78;outline-offset:3px}
     .brand.warka-intro-trigger{cursor:pointer;border:0;background:transparent;text-align:left;width:100%;border-radius:10px;padding:8px 12px;margin:-8px -12px;transition:background .2s}
     .brand.warka-intro-trigger:hover{background:#fff5f5}
     .brand.warka-intro-trigger:focus-visible{outline:2px solid #e32636;outline-offset:4px}
@@ -60,6 +65,23 @@
     brand.setAttribute('tabindex','0');
     brand.setAttribute('aria-haspopup','dialog');
     brand.setAttribute('aria-label','Abrir apresentação da Warka');
+    const speech = document.createElement('button');
+    speech.className = 'warka-speech';
+    speech.type = 'button';
+    speech.textContent = 'Sim eu sou a namorada do warko.';
+    speech.setAttribute('aria-label','Próxima fala da Warka');
+    const lines = [
+      'Sim eu sou a namorada do warko.',
+      'Quer me conhecer?',
+      'Clica no meu nome'
+    ];
+    let lineIndex = 0;
+    speech.addEventListener('click', event => {
+      event.stopPropagation();
+      lineIndex = (lineIndex + 1) % lines.length;
+      speech.textContent = lines[lineIndex];
+    });
+    brand.appendChild(speech);
   }
   const grid = backdrop.querySelector('#warka-intro-grid');
   const detail = backdrop.querySelector('#warka-intro-detail');
