@@ -5,7 +5,7 @@
   const style = document.createElement('style');
   style.textContent = `
     .brand{position:relative}
-    .warka-speech{position:fixed;left:0;bottom:132px;z-index:1001;padding:8px 11px;border:2px solid #e65b78;border-radius:12px;background:#fff;color:#25252a;font-size:11px;font-weight:700;line-height:1.35;max-width:190px;box-shadow:0 4px 12px rgba(230,91,120,.16);cursor:pointer;transition:background .2s,opacity .25s;will-change:transform;white-space:nowrap;opacity:0;pointer-events:none}
+    .warka-speech{position:fixed;left:0;bottom:132px;z-index:1001;padding:8px 11px;border:2px solid #e65b78;border-radius:12px;background:#fff;color:#25252a;font-size:11px;font-weight:700;line-height:1.35;max-width:min(260px,calc(100vw - 16px));box-sizing:border-box;box-shadow:0 4px 12px rgba(230,91,120,.16);cursor:pointer;transition:background .2s,opacity .25s;will-change:transform;white-space:nowrap;opacity:0;pointer-events:none}
     .warka-speech:hover{background:#fff6f8}
     .warka-speech:before{content:"";position:absolute;bottom:-7px;left:var(--tail-left,50%);width:10px;height:10px;margin-left:-5px;background:#fff;border-right:2px solid #e65b78;border-bottom:2px solid #e65b78;transform:rotate(45deg)}
     .warka-speech:focus-visible{outline:2px solid #e65b78;outline-offset:3px}
